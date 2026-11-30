@@ -1,4 +1,4 @@
-gunicorn
+gunicorn==27.0.1
 django-cors-headers
 django-redis
 django-anymail
