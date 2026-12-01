@@ -860,3 +860,15 @@ class WsgiGuardUnitTests(SimpleTestCase):
         self.assertEqual(wsgi_guard.BAD_REQUEST_BODY, SUSPICIOUS_BODY)
         self.assertEqual(wsgi_guard.BAD_REQUEST_BODY['message'], BAD_REQUEST_MESSAGE)
         self.assertEqual(wsgi_guard.INTERNAL_BODY, INTERNAL_BODY)
+
+
+class ProcfileTests(SimpleTestCase):
+    """Railway runs gunicorn from the Procfile: 2 workers × 4 threads (gthread), so a slow Zoho call no longer blocks
+    every other request of its worker. The request path keeps no per-process mutable state (see the A11 report)."""
+
+    def test_web_runs_gthread(self):
+        (web,) = [line for line in (Path(__file__).resolve().parents[2] / 'Procfile').read_text().splitlines()
+                  if line.startswith('web:')]
+        for flag in ('gunicorn django_dcmn.wsgi', '--workers 2', '--worker-class gthread', '--threads 4',
+                     '--timeout 120'):
+            self.assertIn(flag, web)

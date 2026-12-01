@@ -5,14 +5,15 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.auth.models import Group, User
-from django.test import Client, override_settings
+from django.test import Client, SimpleTestCase, override_settings
 from django.urls import reverse
 
 from crm import messages, zoho
 from crm.models import EngineRequest, ServiceLink
 from crm.panel import options as panel_options
 from crm.panel.tokens import COOKIE_NAME, make_panel_url
-from crm.panel.views import EXPIRED, INITIALS_REQUIRED, STALE_PANEL, USED
+from crm.panel.views import EXPIRED, INITIALS_REQUIRED, STALE_PANEL, USED, _header
+from crm.sources import SourceRef
 from crm.tests.support import make_link, saved_quote
 from crm.tests.test_auth import ApiTestCase
 from crm.zoho import KEY_FIELD
@@ -352,3 +353,24 @@ class PlanBTests(PanelTestCase):
         self.assertEqual((request.caller, request.trigger, request.actor), ('staff', 'staff', expected))
         link = ServiceLink.objects.get()
         self.assertEqual((link.caller, link.actor), ('staff', expected))
+
+
+class HeaderTests(SimpleTestCase):
+    """The panel header of a Zoho source: FINGERPRINT/Notary carry the client name as a Contacts lookup."""
+
+    def test_lookup_client_name_is_unwrapped(self):
+        cases = {
+            'FINGERPRINT_SERVICES': {'Client_Name': {'name': 'ZZ TEST Print', 'id': '1'}, 'Email': 'zz@example.com',
+                                     'Phone': '202 555 0105'},
+            'Notary_Services': {'Client_Name': {'name': 'ZZ TEST Print', 'id': '1'}, 'Client_Email': 'zz@example.com',
+                                'Client_Phone_Number': '202 555 0105'},
+            'Apostille_Services': {'Client_Name': 'ZZ TEST Print', 'Client_Email': 'zz@example.com',
+                                   'Phone_Number': '202 555 0105'},
+        }
+        for module, record in cases.items():
+            with self.subTest(module=module):
+                src = SourceRef('zoho', 'rel:x:1', module, '1', 'https://crm.example/1', module.replace('_', ' '), [],
+                                {'id': '1', **record})
+                self.assertEqual(_header(src), {'name': 'ZZ TEST Print', 'email': 'zz@example.com',
+                                                'phone': '202 555 0105', 'ref': module.replace('_', ' '),
+                                                'url': 'https://crm.example/1'})

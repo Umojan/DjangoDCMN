@@ -55,6 +55,7 @@ TABS: dict[str, str] = {
     'Triple_Seal_Apostilles': 'CustomModule4',
     'Deals': 'Potentials',
     'Get_A_Quote_Leads': 'CustomModule7',
+    'Leads': 'Leads',
 }
 MODULE_LABELS: dict[str, str] = {
     'Apostille_Services': 'Apostille Services',
@@ -65,6 +66,7 @@ MODULE_LABELS: dict[str, str] = {
     'I_9_Verification': 'I-9 Verification',
     'Triple_Seal_Apostilles': 'Triple Seal Apostilles',
     'Deals': 'Deals',
+    'Leads': 'Leads',
 }
 
 # Field types accepted by `validate` (Zoho data_type values).
@@ -324,7 +326,8 @@ def _triple_seal_typed(facts: 'Facts') -> dict:
 
 def _deal_typed(facts: 'Facts') -> dict:
     fields = _translation_addon(facts)
-    if facts.typed.get('lang_to') in DEAL_LANGUAGES:
+    # A Zoho source record's own languages (sprint 14 E3) feed "Add translation" only, never this deal.
+    if facts.typed.get('lang_to') in DEAL_LANGUAGES and facts.source.get('kind') != 'zoho':
         fields['Translated_Language'] = facts.typed['lang_to']
     return fields
 

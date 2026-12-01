@@ -17,7 +17,7 @@ from quotes.tests.test_contract import enabled, load_fixture, make_body, next_ip
 SITEVERIFY = 'https://challenges.cloudflare.com/turnstile/v0/siteverify'
 PASS = FakeResponse(200, {'success': True, 'error-codes': []})
 FAIL = FakeResponse(200, {'success': False, 'error-codes': ['invalid-input-response']})
-with_secret = override_settings(TURNSTILE_SECRET_KEY='test-secret')
+with_secret = override_settings(QUOTE_TURNSTILE_SECRET_KEY='test-secret')
 
 
 def siteverify_calls(http) -> list:
@@ -84,7 +84,7 @@ class TurnstileTests(NoNetworkTestCase):
                 quote = QuoteSubmission.objects.get(reference=response.json()['reference'])
                 self.assertEqual(quote.turnstile_result, result)
 
-        with override_settings(TURNSTILE_SECRET_KEY=''):
+        with override_settings(QUOTE_TURNSTILE_SECRET_KEY=''):
             calls = len(self.http.calls)
             response = post(self.client, make_body(contact={'email': 'skip@example.com'}, turnstile_token='tok-4'))
             self.assertEqual(response.status_code, 201)
@@ -122,6 +122,31 @@ class TurnstileTests(NoNetworkTestCase):
 
         call = self.http.calls[0]
         self.assertEqual((call.method, call.url, call.timeout), ('POST', SITEVERIFY, (2, 3)))
+
+
+@enabled
+class QuoteTurnstileSecretTests(NoNetworkTestCase):
+    """The quote widget verifies with QUOTE_TURNSTILE_SECRET_KEY only, never the B2B TURNSTILE_SECRET_KEY."""
+
+    @override_settings(TURNSTILE_SECRET_KEY='b2b-secret', QUOTE_TURNSTILE_SECRET_KEY='')
+    def test_b2b_secret_is_never_used(self):
+        self.assertEqual(antispam.verify_turnstile('tok', '10.0.0.1', 'sid'), 'skipped')
+
+        response = post(self.client, make_body(turnstile_token=None))   # no token, no quote secret, not required
+
+        self.assertEqual(response.status_code, 201)
+        quote = QuoteSubmission.objects.get(reference=response.json()['reference'])
+        self.assertEqual(quote.turnstile_result, 'skipped')
+        self.assertFalse(QuoteRejection.objects.exists())
+        self.assertNoHttp()
+
+    @override_settings(TURNSTILE_SECRET_KEY='b2b-secret', QUOTE_TURNSTILE_SECRET_KEY='quote-secret')
+    def test_quote_secret_is_sent(self):
+        with patch('quotes.antispam.requests.post', return_value=PASS) as siteverify:
+            self.assertEqual(antispam.verify_turnstile('tok', '10.0.0.1', 'sid'), 'passed')
+
+        self.assertEqual(siteverify.call_args.args[0], SITEVERIFY)
+        self.assertEqual(siteverify.call_args.kwargs['data']['secret'], 'quote-secret')
 
 
 @enabled

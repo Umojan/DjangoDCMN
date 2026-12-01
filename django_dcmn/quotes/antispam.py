@@ -187,11 +187,12 @@ def late_checks(request, nq: NormalisedQuote, body: dict) -> tuple[Verdict, str]
 def verify_turnstile(token: str | None, ip: str | None, submission_id: str) -> TurnstileResult:
     """Cloudflare siteverify with (2, 3) s timeouts; `orders.services.applications.verify_turnstile` is not used.
 
+    The secret is QUOTE_TURNSTILE_SECRET_KEY only (the quote widget's own key), never the B2B TURNSTILE_SECRET_KEY.
     No secret → skipped. No token → missing (the caller rejects it only with QUOTE_TURNSTILE_REQUIRED).
     Cloudflare unreachable or 5xx → error (allowed). success=false → failed. A pass is cached for 15 min per
     submission_id + token, so a retry after a crash before the insert does not hit `timeout-or-duplicate`.
     """
-    secret = getattr(settings, 'TURNSTILE_SECRET_KEY', '') or ''
+    secret = getattr(settings, 'QUOTE_TURNSTILE_SECRET_KEY', '') or ''
     if not secret:
         return 'skipped'
     if not token or not isinstance(token, str):

@@ -7,7 +7,7 @@ from quotes.models import GAQL_MODULE, QuoteSubmission
 
 from . import flags, zoho
 from .facts import FORM_ORDER_LABELS, GAQL_REF_LABEL, SOURCE_FIELD_MAPS, Facts, from_form_order, from_quote, \
-    from_zoho_record, is_test_name, source_url
+    from_zoho_record, is_test_name, source_url, zoho_text
 from .models import ServiceSignal
 
 QR_KEY = re.compile(r'^dcmn:qr:(\d+)$')
@@ -125,7 +125,7 @@ def is_test(source: SourceRef) -> bool:
     if source.kind == 'quote' and source.quote is not None:
         return is_test_name(source.quote.full_name)
     field = SOURCE_FIELD_MAPS.get(source.module, {}).get('client_name', '')
-    return is_test_name((source.record or {}).get(field))
+    return is_test_name(zoho_text((source.record or {}).get(field)))   # FINGERPRINT/Notary: a Contacts lookup
 
 
 def is_spam(source: SourceRef) -> bool:

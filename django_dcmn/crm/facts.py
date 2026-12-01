@@ -14,14 +14,50 @@ from quotes.models import GAQL_MODULE, QuoteLine, QuoteSubmission
 from .registry import TABS
 from .zoho import record_url
 
-# Per source module: where the client and the typed facts live. NOW only Get_A_Quote_Leads; each LATER source
-# module adds its row from its fields_*.json dump when its buttons are enabled (a module without one is refused).
+# Per source module: where the client and the typed facts live, from its fields_*.json dump (the Translation_*
+# languages from the 2026-11-27 apply). A module without a row is refused (`sources.check_allowed`), and a row is
+# inert until the module is also in CRM_SOURCES_ALLOWED. `count` only where it is an integer field (Apostille's
+# Number_of_copies is text); a lookup client name ({name, id}) is unwrapped by `zoho_text`.
+_LANGS = {'lang_from': 'Translation_Source_Language', 'lang_to': 'Translation_Target_Language'}
 SOURCE_FIELD_MAPS: dict[str, dict[str, str]] = {
     GAQL_MODULE: {
         'client_name': 'Client_Name', 'email': 'Client_Email', 'phone': 'Client_Phone',
         'address': 'Client_Address_Location', 'comments': 'Client_Comments', 'contact_lookup': 'Name_of_Client',
         'attribution': 'Attribution_Record', 'count': 'Number_Of_Documents', 'doc': 'Document_Type',
         'country': 'Country_of_Use',
+    },
+    'Apostille_Services': {
+        'client_name': 'Client_Name', 'email': 'Client_Email', 'phone': 'Phone_Number', 'address': 'Address',
+        'comments': 'Client_Comments', 'contact_lookup': 'Client_Contact', 'attribution': 'Attribution_Record',
+        'doc': 'Document_Type', 'country': 'Country_of_Use', **_LANGS,
+    },
+    'Embassy_Legalization': {
+        'client_name': 'Client_Name', 'email': 'Email', 'phone': 'Phone', 'address': 'Address',
+        'comments': 'Client_Comment', 'contact_lookup': 'Client_Contact', 'attribution': 'Attribution_Record',
+        'doc': 'Document_Type', 'country': 'Country_of_Legalization', **_LANGS,
+    },
+    'Deals': {
+        'client_name': 'Name1', 'email': 'Email_1', 'phone': 'Phone', 'address': 'Address',
+        'comments': 'Client_Comment', 'contact_lookup': 'Client_Contact', 'attribution': 'Attribution_Record',
+        'doc': 'Apostille_Document_Type', 'country': 'Country_of_Use', **_LANGS,
+    },
+    'Triple_Seal_Apostilles': {
+        'client_name': 'Client_Name', 'email': 'Client_Email', 'phone': 'Client_Phone', 'address': 'Client_Address',
+        'comments': 'Client_Notes_Comments', 'contact_lookup': 'Client_Contact', 'attribution': 'Attribution_Record',
+        'count': 'Number_of_Copies', **_LANGS,
+    },
+    'FINGERPRINT_SERVICES': {   # Client_Name is the Contacts lookup; the module has no Attribution_Record
+        'client_name': 'Client_Name', 'email': 'Email', 'phone': 'Phone', 'address': 'Service_Address_for_mobile',
+        'comments': 'Client_Comment', 'contact_lookup': 'Client_Name', 'count': 'Number_of_Cards', **_LANGS,
+    },
+    'Notary_Services': {        # Client_Name is the Contacts lookup; no translation fields
+        'client_name': 'Client_Name', 'email': 'Client_Email', 'phone': 'Client_Phone_Number',
+        'address': 'Client_Address_Location', 'comments': 'Client_Comments', 'contact_lookup': 'Client_Name',
+        'attribution': 'Attribution_Record', 'doc': 'Document_Type',
+    },
+    'Leads': {                  # no Contact or Attribution lookup on Leads
+        'client_name': 'Full_Name', 'email': 'Email', 'phone': 'Phone', 'address': 'Street',
+        'comments': 'Description', 'country': 'Country',
     },
 }
 
@@ -45,6 +81,11 @@ class Facts:
 
 def is_test_name(name: str | None) -> bool:
     return c.fold(name or '').startswith(c.TEST_NAME_PREFIX)
+
+
+def zoho_text(value):
+    """A Zoho value as text: a lookup ({name, id}) gives its name, anything else is returned as it is."""
+    return value.get('name') if isinstance(value, dict) else value
 
 
 def source_url(module: str, record_id: str | None) -> str | None:
@@ -143,7 +184,7 @@ def _lookup_id(value) -> str | None:
 
 def _client_from_record(field_map: dict[str, str], record: dict) -> dict:
     def text(name: str) -> str | None:
-        value = record.get(field_map.get(name, ''))
+        value = zoho_text(record.get(field_map.get(name, '')))
         return ' '.join(str(value).split()) if value not in (None, '') else None
 
     phone = text('phone')
@@ -167,6 +208,10 @@ def _typed_from_record(field_map: dict[str, str], record: dict) -> dict:
     comments = record.get(field_map.get('comments', ''))
     if comments:
         typed['message'] = str(comments)   # the source's own comments: the "Message:" line, cut first
+    for name in ('lang_from', 'lang_to'):   # → Languages of "Add translation" (a form signal's own wins)
+        language = record.get(field_map.get(name, ''))
+        if isinstance(language, str) and language.strip():
+            typed[name] = language.strip()
     return typed
 
 

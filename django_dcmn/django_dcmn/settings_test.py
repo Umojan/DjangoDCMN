@@ -33,4 +33,5 @@ EMAIL_OFFICE_RECEIVER = ['office@example.com']
 APPLICATIONS_NOTIFY_EMAILS = ['jules@example.com', 'daveys@example.com']
 ZOHO_APPLICATIONS_OWNER_IDS = []
 TURNSTILE_SECRET_KEY = ''
+QUOTE_TURNSTILE_SECRET_KEY = ''
 PII_HASH_SALT = 'test-only-pii-hash-salt-0123456789abcdef'   # QUOTE_V3_ENABLED refuses a missing salt

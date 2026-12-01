@@ -96,7 +96,8 @@ class HttpSpy:
         return [c for c in self.calls if c.method in ('POST', 'PUT', 'PATCH', 'DELETE')]
 
 
-@override_settings(ZOHO_REFRESH_TOKEN='', ZOHO_CLIENT_ID='', ZOHO_CLIENT_SECRET='', TURNSTILE_SECRET_KEY='')
+@override_settings(ZOHO_REFRESH_TOKEN='', ZOHO_CLIENT_ID='', ZOHO_CLIENT_SECRET='', TURNSTILE_SECRET_KEY='',
+                   QUOTE_TURNSTILE_SECRET_KEY='')
 class NoNetworkTestCase(TestCase):
     """Base class of every quotes and crm test case."""
 

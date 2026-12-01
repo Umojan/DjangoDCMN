@@ -432,6 +432,29 @@ class ModeTests(EngineCase):
         self.assertEqual(Track.objects.count(), 0)
         self.assertIn('Preview only (one-click is in test mode)', result.body['message'])
 
+    @override_settings(CRM_ENGINE_MODE='dry_run', CRM_SOURCES_ALLOWED=[GAQL_MODULE, 'Deals'])
+    def test_dry_run_from_a_deal_carries_its_languages(self):
+        deal = self.crm.add('Deals', Name1='ZZ TEST Deal Client', Email_1='zz-deal@example.com',
+                            Translation_Source_Language='Spanish', Translation_Target_Language='English')
+
+        result = self.handle(('Deals', deal['id']), ['translation'])
+
+        item = self.one(result)
+        self.assertEqual((result.http_status, item['status'], item['action']), (200, 'dry_run', 'create'))
+        self.assertEqual(item['payload']['Languages'], 'Spanish → English')
+        self.assertEqual(item['payload']['Translation_Status'], 'FROM FBI TRANSLATION REQUETS')
+        self.assertEqual(item['payload'][KEY_FIELD], f'dcmn:rel:deal:{deal["id"]}:translation')
+        self.assertEqual(self.http.writes, [])
+        self.assertFalse(ServiceLink.objects.exists())
+
+    def test_lead_source_is_refused_until_allowed(self):
+        lead = self.crm.add('Leads', Full_Name='ZZ TEST Lead')
+
+        result = self.handle(('Leads', lead['id']), ['translation'])
+
+        self.assertEqual((result.http_status, result.body['detail']), (403, 'source_not_allowed'))
+        self.assertNoHttp()
+
     def test_suggest_makes_no_record(self):
         quote = saved_quote()
 

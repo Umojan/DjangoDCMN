@@ -251,7 +251,8 @@ class EngineTestCase(EngineHelpers, NoNetworkTestCase):
 
 
 @engine_settings
-@override_settings(ZOHO_REFRESH_TOKEN='', ZOHO_CLIENT_ID='', ZOHO_CLIENT_SECRET='', TURNSTILE_SECRET_KEY='')
+@override_settings(ZOHO_REFRESH_TOKEN='', ZOHO_CLIENT_ID='', ZOHO_CLIENT_SECRET='', TURNSTILE_SECRET_KEY='',
+                   QUOTE_TURNSTILE_SECRET_KEY='')
 class EngineTransactionTestCase(EngineHelpers, TransactionTestCase):
     """EngineTestCase with committed rows, for races between DB connections (the same no-network spy)."""
 

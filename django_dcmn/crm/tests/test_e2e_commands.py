@@ -159,6 +159,30 @@ class E2ETests(EngineTestCase):
         self.assertIn('deleted 7 item(s), 0 failed', out)
         self.assertEqual(len(json.loads(self.manifest_file().read_text())['cleanup']['deleted']), 7)
 
+    @override_settings(E2E_ALLOWED=True)
+    def test_cleanup_deletes_hand_made_sources_by_client_name(self):
+        # ZOHO-SETUP Z4: hand-made ZZ TEST source records keep the test name in the client field, not in `Name`.
+        apostille = self.crm.add(APOSTILLE, Name='Apostille Service', Client_Name=f'ZZ TEST {RUN} Hand')
+        fingerprint = self.crm.add('FINGERPRINT_SERVICES', Name='Fingerprint Service',
+                                   Client_Name={'name': f'ZZ TEST {RUN} Print', 'id': '6686316000000900003'})
+        real = self.crm.add('FINGERPRINT_SERVICES', Name='Fingerprint Service',
+                            Client_Name={'name': 'Maria Fernández', 'id': '6686316000000900002'})
+        lead = self.crm.add('Leads', Full_Name=f'ZZ TEST {RUN} Lead')
+        records = [(APOSTILLE, apostille), ('FINGERPRINT_SERVICES', fingerprint), ('FINGERPRINT_SERVICES', real),
+                   ('Leads', lead)]
+        manifest = {'run': RUN, 'quotes': [], 'copies': [], 'tids': [],
+                    'records': [{'module': module, 'id': record['id'], 'service': 'source'}
+                                for module, record in records]}
+        self.manifest_file().write_text(json.dumps(manifest))
+
+        out = self.run_command('e2e_cleanup', execute=True, confirm_org=ORG)
+
+        self.assertEqual(sorted(self.deleted), sorted([
+            f'{APOSTILLE}/{apostille["id"]}', f'FINGERPRINT_SERVICES/{fingerprint["id"]}', f'Leads/{lead["id"]}']))
+        self.assertIn(real['id'], self.crm.records['FINGERPRINT_SERVICES'])
+        self.assertIn('Name / Client_Name does not start with ZZ TEST', out)
+        self.assertIn('deleted 3 item(s), 0 failed', out)
+
     @override_settings(E2E_ALLOWED=True, QUOTE_V3_ENABLED=True)
     def test_execute_collects_manifest_and_runs_checks(self):
         quote = saved_quote(full_name=f'ZZ TEST {RUN} Maria', zoho_attribution_id='6686316000077700009')

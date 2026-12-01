@@ -19,7 +19,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from crm import zoho
-from crm.facts import SOURCE_FIELD_MAPS, is_test_name
+from crm.facts import SOURCE_FIELD_MAPS, is_test_name, zoho_text
 from crm.models import ServiceLink, ServiceSignal
 from crm.registry import REGISTRY
 from orders.models import Track
@@ -30,8 +30,11 @@ from .e2e_quote import MANIFEST_DIR, add_run_arguments, check_guards, is_rule_co
     write_manifest
 
 CONTACTS_MODULE = 'Contacts'
-NAME_FIELDS = {**{spec.module: spec.name_field for spec in REGISTRY.values()},
+NAME_FIELDS = {**{module: fields['client_name'] for module, fields in SOURCE_FIELD_MAPS.items()},
+               **{spec.module: spec.name_field for spec in REGISTRY.values()},
                GAQL_MODULE: SOURCE_FIELD_MAPS[GAQL_MODULE]['client_name'], CONTACTS_MODULE: 'Full_Name'}
+# A hand-made ZZ TEST source record (ZOHO-SETUP Z4) carries the test name in its client field, not in `Name`.
+CLIENT_NAME_FIELDS = {module: fields['client_name'] for module, fields in SOURCE_FIELD_MAPS.items()}
 
 
 class Command(BaseCommand):
@@ -78,15 +81,15 @@ def _item(kind: str, module: str, record_id: str, delete: bool, reason: str) -> 
 
 
 def _named_test(kind: str, module: str, record_id: str) -> dict:
-    """Delete only when the record still exists and its name starts with "ZZ TEST"."""
-    field = NAME_FIELDS.get(module, 'Name')
-    record = zoho.get(module, record_id, fields=[field])
+    """Delete only when the record still exists and its name (or a source's client name) starts with "ZZ TEST"."""
+    fields = list(dict.fromkeys(f for f in (NAME_FIELDS.get(module, 'Name'), CLIENT_NAME_FIELDS.get(module)) if f))
+    record = zoho.get(module, record_id, fields=fields)
     if record is None:
         return _item(kind, module, record_id, False, 'already gone')
-    name = record.get(field)
-    if not is_test_name(name):
-        return _item(kind, module, record_id, False, f'{field} does not start with ZZ TEST')
-    return _item(kind, module, record_id, True, f'{field} starts with ZZ TEST')
+    for field in fields:
+        if is_test_name(zoho_text(record.get(field))):
+            return _item(kind, module, record_id, True, f'{field} starts with ZZ TEST')
+    return _item(kind, module, record_id, False, f'{" / ".join(fields)} does not start with ZZ TEST')
 
 
 def build_plan(manifest: dict) -> list[dict]:

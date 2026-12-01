@@ -288,6 +288,7 @@ QUOTE_V3_TEST_EMAILS = config('QUOTE_V3_TEST_EMAILS', default=False, cast=bool) 
 QUOTE_REPLY_TO = config('QUOTE_REPLY_TO', default='support@dcmobilenotary.com')
 QUOTE_V3_UPLOADS_ENABLED = config('QUOTE_V3_UPLOADS_ENABLED', default=False, cast=bool)  # WP9
 QUOTE_TURNSTILE_REQUIRED = config('QUOTE_TURNSTILE_REQUIRED', default=False, cast=bool)
+QUOTE_TURNSTILE_SECRET_KEY = config('QUOTE_TURNSTILE_SECRET_KEY', default='')  # quote widget only, never the B2B key
 QUOTES_HOURLY_CEILING = config('QUOTES_HOURLY_CEILING', default=60, cast=int)          # spam circuit → held
 QUOTES_PROXY_HOPS = config('QUOTES_PROXY_HOPS', default=1, cast=int)                   # X-Forwarded-For hop for throttles
 QUOTE_V3_SHADOW_LEGACY = config('QUOTE_V3_SHADOW_LEGACY', default=False, cast=bool)      # S1 shadow mode

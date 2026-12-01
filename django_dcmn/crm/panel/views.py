@@ -28,7 +28,7 @@ from quotes.antispam import client_ip
 
 from .. import engine, flags, messages
 from ..api_views import Refusal, gate_source, job_answer, record_call, source_lines
-from ..facts import SOURCE_FIELD_MAPS
+from ..facts import SOURCE_FIELD_MAPS, zoho_text
 from ..models import EngineRequest, ServiceLink
 from ..registry import AUTOMATED_MARK, REGISTRY
 from .forms import PanelActionForm
@@ -193,8 +193,9 @@ def _header(src) -> dict:
         return {'name': quote_.full_name, 'email': quote_.email, 'phone': quote_.phone_raw,
                 'ref': quote_.reference, 'url': quote_.zoho_url}
     record, fields = src.record or {}, SOURCE_FIELD_MAPS.get(src.module, {})
-    return {'name': record.get(fields.get('client_name', '')) or '', 'email': record.get(fields.get('email', '')) or '',
-            'phone': record.get(fields.get('phone', '')) or '', 'ref': src.ref_label, 'url': src.url}
+    return {'name': zoho_text(record.get(fields.get('client_name', ''))) or '',   # FINGERPRINT/Notary: a lookup
+            'email': record.get(fields.get('email', '')) or '', 'phone': record.get(fields.get('phone', '')) or '',
+            'ref': src.ref_label, 'url': src.url}
 
 
 def _line_actions(line: dict, staff: bool) -> list[tuple[str, str, bool]]:
