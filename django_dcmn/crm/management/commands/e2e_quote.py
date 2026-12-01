@@ -264,9 +264,12 @@ def run_checks(manifest: dict, selected: list[str]) -> list[dict]:
         checks.append(_check('E8', 'adopted_manual link', bool(found), f'{len(found)} link(s)'))
     if 'E11' in selected:
         gaql_ids = [q['gaql_id'] for q in quotes if q.get('gaql_id')]
-        dry = EngineRequest.objects.filter(source_module=GAQL_MODULE, source_record_id__in=gaql_ids, mode='dry_run')
-        untouched = dry.exists() and not ServiceLink.objects.filter(request__in=dry).exists()
-        checks.append(_check('E11', 'dry_run click changed no link', untouched, f'{dry.count()} dry-run request(s)'))
+        requests = EngineRequest.objects.filter(source_module=GAQL_MODULE, source_record_id__in=gaql_ids)
+        # The audit stores the requested mode. A regular Zoho Create click is downgraded in dry-run environments.
+        dry_ids = [pk for pk, result in requests.values_list('pk', 'result')
+                   if any(item.get('status') == 'dry_run' for item in (result or {}).get('results', []))]
+        untouched = bool(dry_ids) and not ServiceLink.objects.filter(request_id__in=dry_ids).exists()
+        checks.append(_check('E11', 'dry_run click changed no link', untouched, f'{len(dry_ids)} dry-run request(s)'))
     for key in selected:
         if key in ('E2', 'E4b', 'E6', 'E9', 'E10', 'E10b', 'E13', 'E14'):
             checks.append(_check(key, 'by hand', None, SCENARIOS[key].checks))
@@ -307,9 +310,20 @@ def _record_checks(records: list[dict]) -> list[dict]:
         label = f'{record["service"]} {record["module"]}/{record["id"]}'
         link = ServiceLink.objects.filter(pk=record['link_id']).first()
         try:
-            found = zoho.search_by_key(record['module'], link.external_key) if link else None
-            checks.append(_check('E5', f'{label}: key finds this record only',
-                                 bool(found) and str(found.get('id')) == str(record['id'])))
+            key = link.external_key if link else ''
+            criteria = f'({zoho.KEY_FIELD}:equals:{zoho.criteria_value(key)})'
+            matches = zoho.search(record['module'], criteria, fields=[zoho.KEY_FIELD], per_page=2) if key else []
+            exact_ids = [str(row.get('id')) for row in matches if row.get(zoho.KEY_FIELD) == key]
+            if key and not exact_ids:
+                saved = zoho.get(record['module'], record['id'], fields=[zoho.KEY_FIELD]) or {}
+                if saved.get(zoho.KEY_FIELD) == key:
+                    checks.append(_check('E5', f'{label}: key finds this record only', None,
+                                         'direct record has the key; repeat after Zoho search indexes it'))
+                else:
+                    checks.append(_check('E5', f'{label}: key finds this record only', False,
+                                         'the target record does not have the expected key'))
+            else:
+                checks.append(_check('E5', f'{label}: key finds this record only', exact_ids == [str(record['id'])]))
             events = zoho.timeline(record['module'], record['id'])
             dirty = sorted({e.get('action') for e in events if e.get('action') in DIRTY_TARGET_EVENTS})
             checks.append(_check('E4', f'{label}: timeline clean', not dirty, ', '.join(dirty)))

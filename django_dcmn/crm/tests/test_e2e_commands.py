@@ -4,6 +4,7 @@ import json
 import tempfile
 from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 from django.core.management import CommandError, call_command
 from django.test import override_settings
@@ -205,3 +206,34 @@ class E2ETests(EngineTestCase):
         self.assertIn('BY HAND  E10b', out)
         self.assertEqual(QuoteRejection.objects.count(), 2)
         self.assertEqual([c for c in self.http.writes if c.url.startswith('https://www.zohoapis.com/')], [])
+
+    @override_settings(E2E_ALLOWED=True, CRM_ENGINE_MODE='dry_run')
+    def test_dry_run_check_reads_the_effective_result_of_a_create_click(self):
+        from crm import engine
+
+        quote = saved_quote(full_name=f'ZZ TEST {RUN} Maria')
+        self.gaql_record(quote, Client_Name=quote.full_name)
+        request = engine.handle((GAQL_MODULE, quote.zoho_record_id), ['apostille'],
+                                mode='create', trigger='zoho_button', caller='zoho', actor={})
+        self.assertEqual(request.request.mode, 'create')
+
+        out = self.run_command('e2e_quote', execute=True, confirm_org=ORG, scenario='E11')
+
+        self.assertIn('PASS     E11 dry_run click changed no link: 1 dry-run request(s)', out)
+        self.assertFalse(ServiceLink.objects.filter(request=request.request).exists())
+
+    @override_settings(E2E_ALLOWED=True)
+    def test_key_check_distinguishes_unindexed_records_from_duplicates(self):
+        quote = saved_quote(full_name=f'ZZ TEST {RUN} Maria')
+        target = self.crm.add(APOSTILLE, Name=f'ZZ TEST · Apostille · {quote.full_name}')
+        link = make_link(quote, 'apostille', state='created', origin='created', target_record_id=target['id'])
+        target[KEY_FIELD] = link.external_key
+
+        with patch('crm.zoho.search', return_value=[]):
+            out = self.run_command('e2e_quote', execute=True, confirm_org=ORG, scenario='E5')
+        self.assertIn('BY HAND  E5 apostille', out)
+        self.assertIn('direct record has the key', out)
+
+        self.crm.add(APOSTILLE, Name='ZZ TEST duplicate', **{KEY_FIELD: link.external_key})
+        out = self.run_command('e2e_quote', execute=True, confirm_org=ORG, scenario='E5')
+        self.assertIn('FAIL     E5 apostille', out)
