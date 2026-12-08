@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 from django.utils import timezone
 
 from . import contract as c
+from . import geo
 from .models import QuoteLine, QuoteSubmission
 
 if TYPE_CHECKING:
@@ -260,6 +261,34 @@ def contact_line(quote: QuoteSubmission) -> str:
     return f'{contact} · When: {when}' if when else contact
 
 
+def zip_text(zip_code: str) -> str:
+    """`22201 (Virginia)`, `10001 (outside DC, MD and VA)`; the ZIP alone when it has no area."""
+    label = geo.area_label(zip_code)
+    return f'{zip_code} ({label})' if label else zip_code
+
+
+MEETING_ZIP_NOTE = 'mobile-notary meeting ZIP'
+
+
+def meeting_zip(quote: QuoteSubmission, lines: Sequence[QuoteLine] | None = None) -> str:
+    """The step-2 "ZIP code where we'll meet" that older pages send instead of a contact ZIP: the mobile-notary
+    line's ZIP, only when the client gave no contact ZIP; '' otherwise."""
+    if quote.zip_code:
+        return ''
+    line = next((line for line in (_lines(quote) if lines is None else lines)
+                 if line.service_key == 'mobile-notary'), None)
+    zip_code = str((line.answers or {}).get('zip') or '') if line else ''
+    return zip_code if geo.is_zip(zip_code) else ''
+
+
+def address_line(quote: QuoteSubmission) -> str:
+    """`Address: 1 Main St, Arlington, VA · ZIP 22201 (Virginia)`; '' when the client gave neither."""
+    parts = [quote.address] if quote.address else []
+    if quote.zip_code:
+        parts.append(f'ZIP {zip_text(quote.zip_code)}')
+    return f'Address: {" · ".join(parts)}' if parts else ''
+
+
 def _when(quote: QuoteSubmission) -> str:
     if quote.deadline:
         return f'By {quote.deadline.isoformat()}'
@@ -284,7 +313,8 @@ def comments_text(quote: QuoteSubmission, limit: int = COMMENTS_MAX) -> str:
     for line in lines:
         head += _line_block(line)
     head += [_suggested_text(service, reason) for service, reason in _suggested(lines)]
-    contact = [contact_line(quote)]
+    address = address_line(quote)
+    contact = [contact_line(quote)] + ([address] if address else [])
     page = source_page(quote)
     tail = [f'From: {page}'] if page else []
     message = ' '.join(quote.message.split())
@@ -319,6 +349,11 @@ def receipt_text(quote: QuoteSubmission, limit: int = RECEIPT_MAX, *, contact_no
         rows.append('Check: email longer than 100 characters, not written to the Zoho email fields')
     rows.append(f'Phone: {quote.phone_e164 or quote.phone_raw}'
                 + ('' if quote.phone_valid else ' (not recognised as a valid number, as typed)'))
+    rows.append(f'Address: {quote.address or "not given"}')
+    if quote.zip_code:
+        rows.append(f'ZIP: {zip_text(quote.zip_code)}')
+    elif step2_zip := meeting_zip(quote, lines):
+        rows.append(f'ZIP: {zip_text(step2_zip)}, {MEETING_ZIP_NOTE}')
     rows += [contact_line(quote), _consent_line(quote), *contact_notes]
 
     rows += ['', 'Services']

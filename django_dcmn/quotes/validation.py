@@ -20,6 +20,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import EmailValidator
 
 from . import contract as c
+from . import geo
 
 NAME_MIN, NAME_MAX = 2, 100
 EMAIL_MAX, EMAIL_ZOHO_MAX = 254, 100
@@ -43,6 +44,8 @@ DETAIL_COPY = {
     ('contact.email', 'invalid'): 'Enter a valid email, like name@example.com.',
     ('contact.phone', 'required'): 'Enter your phone number.',
     ('contact.phone', 'invalid'): 'Enter a phone number, like (202) 555-0100.',
+    ('contact.address', 'too_long'): 'Address must be 200 characters or fewer.',
+    ('contact.zip', 'invalid'): 'Enter a 5-digit ZIP code, like 20001.',
     ('contact.deadline', 'invalid'): 'Enter a valid date.',
     ('contact.deadline', 'past_date'): 'Choose a date that is today or later.',
     ('contact.message', 'too_long'): 'Your note must be 2,000 characters or fewer.',
@@ -156,17 +159,25 @@ def price_flag(service: str, shown: Any) -> str:
 # --- Core hash and amendments (DESIGN §3.6) ---------------------------------------------------------
 
 def hash_material(contact: dict, services: Iterable[tuple[str, dict]]) -> dict:
-    """What the core hash covers: contact + services + answers + message (no timing, Turnstile or consent)."""
+    """What the core hash covers: contact + services + answers + message (no timing, Turnstile or consent).
+
+    The address and ZIP count only when given, so a quote without them keeps the hash it had before they existed.
+    """
     deadline = contact.get('deadline')
+    material = {
+        'full_name': contact['full_name'].casefold(),
+        'email': contact['email_normalized'],
+        'phone': re.sub(r'\D', '', contact['phone_raw']),
+        'preferred_channel': contact['preferred_channel'],
+        'when': contact['when'],
+        'deadline': deadline.isoformat() if deadline else None,
+    }
+    if contact.get('address'):
+        material['address'] = contact['address']
+    if contact.get('zip_code'):
+        material['zip'] = contact['zip_code']
     return {
-        'contact': {
-            'full_name': contact['full_name'].casefold(),
-            'email': contact['email_normalized'],
-            'phone': re.sub(r'\D', '', contact['phone_raw']),
-            'preferred_channel': contact['preferred_channel'],
-            'when': contact['when'],
-            'deadline': deadline.isoformat() if deadline else None,
-        },
+        'contact': material,
         'message': contact['message'],
         'services': [{'service': key, 'answers': answers} for key, answers in services],
     }
@@ -175,7 +186,8 @@ def hash_material(contact: dict, services: Iterable[tuple[str, dict]]) -> dict:
 def quote_material(quote) -> dict:
     """`hash_material` rebuilt from a saved QuoteSubmission and its lines."""
     contact = {field: getattr(quote, field) for field in (
-        'full_name', 'email_normalized', 'phone_raw', 'preferred_channel', 'when', 'deadline', 'message',
+        'full_name', 'email_normalized', 'phone_raw', 'preferred_channel', 'when', 'deadline', 'message', 'address',
+        'zip_code',
     )}
     return hash_material(contact, [(line.service_key, line.answers) for line in quote.lines.order_by('position')])
 
@@ -187,7 +199,8 @@ def hash_of(material: dict) -> str:
 
 def changed_keys(old: dict, new: dict) -> list[str]:
     """`contact.phone`, `message`, `services`, `apostille.country`, … that differ between two materials."""
-    changed = [f'contact.{key}' for key in new['contact'] if old['contact'].get(key) != new['contact'][key]]
+    keys = dict.fromkeys([*new['contact'], *old['contact']])     # an address removed is a change too
+    changed = [f'contact.{key}' for key in keys if old['contact'].get(key) != new['contact'].get(key)]
     if old['message'] != new['message']:
         changed.append('message')
     old_services = {s['service']: s['answers'] for s in old['services']}
@@ -224,6 +237,14 @@ def _contact(raw: Any, today: date, errors: dict, warnings: list) -> dict:
     elif len(phone_raw) > PHONE_RAW_MAX or len(re.sub(r'\D', '', phone_raw)) < PHONE_MIN_DIGITS:
         errors['contact.phone'] = ['invalid']
 
+    address = single_line(data.get('address'))
+    if len(address) > c.ADDRESS_MAX:
+        errors['contact.address'] = ['too_long']
+
+    zip_code = clean_text(data.get('zip'))
+    if zip_code and not geo.is_zip(zip_code):
+        errors['contact.zip'] = ['invalid']
+
     message = clean_text(data.get('message'), multiline=True)
     deadline = _deadline(data.get('deadline'), today, errors)
     if len(message) > MESSAGE_MAX:
@@ -240,6 +261,8 @@ def _contact(raw: Any, today: date, errors: dict, warnings: list) -> dict:
         'when': _when(data.get('when'), warnings),
         'deadline': deadline,
         'message': message,
+        'address': address,
+        'zip_code': zip_code,
     }
 
 
@@ -626,6 +649,11 @@ def clean_text(value: Any, *, multiline: bool = False) -> str:
         return ''
     text = unicodedata.normalize('NFC', str(value))
     return (_CONTROL if multiline else _CONTROL_SINGLE_LINE).sub('', text).strip()
+
+
+def single_line(value: Any) -> str:
+    """`clean_text` with line breaks and runs of spaces as one space (a pasted multi-line address)."""
+    return ' '.join(clean_text(value, multiline=True).split())
 
 
 def short_text(value: Any, limit: int) -> str:

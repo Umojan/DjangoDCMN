@@ -59,7 +59,7 @@ class PurgeTests(NoNetworkTestCase):
 
     def test_raw_payload_nulled_after_365_days(self):
         amendment = {'at': 'x', 'changed': ['message'], 'payload': {'contact': {'message': 'm'}}}
-        old = aged(v5_quote(amendments=[amendment]), 366)
+        old = aged(v5_quote(amendments=[amendment], address='1 Example Street NW', zip_code='20001'), 366)
         recent = aged(v5_quote(), 300)
 
         purge_quote_pii.apply()
@@ -71,6 +71,7 @@ class PurgeTests(NoNetworkTestCase):
         self.assertIsNotNone(recent.raw_payload)
         self.assertEqual(old.reference[:2], 'Q-')
         self.assertEqual(old.full_name, 'Maria Fernández')    # the columns stay: only an erase request blanks them
+        self.assertEqual((old.address, old.zip_code), ('1 Example Street NW', '20001'))
 
     def test_rejections_deleted_after_30_days(self):
         old = QuoteRejection.objects.create(reason='honeypot')
@@ -86,15 +87,15 @@ class PurgeTests(NoNetworkTestCase):
 class EraseTests(NoNetworkTestCase):
     def test_erase_keeps_reference_and_line_keys(self):
         amendment = {'at': 'x', 'changed': ['contact.phone'], 'payload': {'contact': {'phone': '+1'}}}
-        quote = v5_quote(amendments=[amendment])
+        quote = v5_quote(amendments=[amendment], address='1 Example Street NW', zip_code='20001')
         keys = list(quote.lines.order_by('position').values_list('position', 'service_key'))
 
         call_command('quotes_erase', '--reference', quote.reference, stdout=StringIO())
 
         quote.refresh_from_db()
         self.assertEqual((quote.full_name, quote.email, quote.email_normalized, quote.phone_raw, quote.phone_e164,
-                          quote.phone_last10, quote.message, quote.ip, quote.user_agent),
-                         ('', '', '', '', '', '', '', None, ''))
+                          quote.phone_last10, quote.address, quote.zip_code, quote.message, quote.ip, quote.user_agent),
+                         ('', '', '', '', '', '', '', '', '', None, ''))
         self.assertIsNone(quote.raw_payload)
         self.assertEqual(quote.amendments[0]['payload'], None)
         self.assertIsNotNone(quote.pii_erased_at)

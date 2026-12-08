@@ -9,7 +9,7 @@ from crm import schema
 from crm.schema import GuardResult
 
 from . import contract as c
-from . import flags
+from . import flags, geo
 from .models import GAQL_MODULE, QuoteLine, QuoteSubmission
 from .render import comments_text, line_price_text, line_summary, lines_text, source_page
 
@@ -80,6 +80,9 @@ def build_gaql_record(quote: QuoteSubmission, *, subform: bool = False) -> dict:
         record['Attribution_Record'] = {'id': quote.zoho_attribution_id}
     if primary is not None:
         record.update(_primary_fields(primary))
+    location = client_location(quote)
+    if location:
+        record['Client_Address_Location'] = location   # the client's own address wins over the notary ZIP
     if quote.when in c.WHEN_LABELS:
         record['Urgency'] = c.WHEN_LABELS[quote.when]
     if quote.deadline:
@@ -103,6 +106,11 @@ def build_gaql_record(quote: QuoteSubmission, *, subform: bool = False) -> dict:
     return {name: value for name, value in record.items() if value is not None}
 
 
+def client_location(quote: QuoteSubmission) -> str:
+    """`Client_Address_Location` from the contact: address and ZIP, or `ZIP <zip>`; '' when neither was given."""
+    return geo.location_text(quote.address, quote.zip_code)[:TEXT_MAX]
+
+
 def _primary_fields(line: QuoteLine) -> dict:
     """Number_Of_Documents, Document_Type, Country_of_Use (only if answered) and the mobile-notary ZIP."""
     answers = line.answers or {}
@@ -115,7 +123,8 @@ def _primary_fields(line: QuoteLine) -> dict:
     if line.service_key in ('apostille', 'embassy') and answers.get('country'):
         fields['Country_of_Use'] = c.country_name(answers['country'])[:TEXT_MAX]
     if line.service_key == 'mobile-notary' and answers.get('zip'):
-        fields['Client_Address_Location'] = f'ZIP {answers["zip"]}'   # never a street
+        # Pages before the contact address sent only this ZIP; build_gaql_record replaces it with the contact's.
+        fields['Client_Address_Location'] = f'ZIP {answers["zip"]}'
     return fields
 
 

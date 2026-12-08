@@ -8,7 +8,7 @@ an HTTP call: a missing contact is found or created at create time (`crm.engine`
 from dataclasses import dataclass
 
 from quotes import contract as c
-from quotes import render
+from quotes import geo, render
 from quotes.models import GAQL_MODULE, QuoteLine, QuoteSubmission
 
 from .registry import TABS
@@ -100,7 +100,8 @@ def from_quote(quote: QuoteSubmission, line: QuoteLine | None) -> Facts:
     gaql_url = quote.zoho_url or None
     client = {
         'name': quote.full_name, 'email': quote.email or None, 'phone_e164': quote.phone_e164 or None,
-        'phone_raw': quote.phone_raw or None, 'contact_id': quote.zoho_contact_id or None, 'address': None,
+        'phone_raw': quote.phone_raw or None, 'contact_id': quote.zoho_contact_id or None,
+        'address': geo.location_text(quote.address, quote.zip_code) or None,   # as GAQL Client_Address_Location
     }
     source = {
         'kind': 'quote', 'key': f'qr:{quote.pk}', 'module': GAQL_MODULE, 'id': quote.zoho_record_id or None,

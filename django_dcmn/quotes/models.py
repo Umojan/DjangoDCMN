@@ -1,7 +1,7 @@
 """Get a Quote v3 intake tables (DESIGN §4.1–4.3).
 
 Allowed values are listed in each field's help_text instead of `choices`, so a later work package can use a
-new value without a migration (only `0001_initial` and WP9's `0002_quoteupload` exist for this app).
+new value without a migration.
 """
 
 from django.conf import settings
@@ -31,6 +31,8 @@ class QuoteSubmission(models.Model):
     phone_e164 = models.CharField(max_length=20, blank=True, db_index=True)
     phone_last10 = models.CharField(max_length=10, blank=True, db_index=True, help_text='PhoneCallLead convention')
     phone_valid = models.BooleanField(default=False)
+    address = models.CharField(max_length=200, blank=True, help_text='as typed, one line; may be outside the US')
+    zip_code = models.CharField(max_length=10, blank=True, help_text='US ZIP as typed: 5 digits or ZIP+4')
     preferred_channel = models.CharField(max_length=10, blank=True, help_text='call|text|whatsapp|email')
     effective_channel = models.CharField(max_length=10, blank=True, help_text='preferred channel after opt-ins')
     when = models.CharField(max_length=10, blank=True, help_text='standard|asap|by_date|unsure')

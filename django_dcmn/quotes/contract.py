@@ -212,6 +212,8 @@ WHEN_ALIASES = {**{label.lower(): key for key, label in WHEN_LABELS.items()}, 'b
 TERMS_METHOD = 'statement'
 LOCALES = ('en', 'es')
 TEST_NAME_PREFIX = 'zz test'
+ADDRESS_MAX = 200   # contact.address: one line of free text, optional (clients abroad too)
+# contact.zip: optional, US only, `20001` or `20001-1234` (quotes.geo.is_zip); its area is quotes.geo.zip_area
 
 # --- Prices (DESIGN §5.4; QUESTIONS A10) ---------------------------------------------------------
 
