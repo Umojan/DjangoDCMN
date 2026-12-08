@@ -109,14 +109,14 @@ class ApplyTests(SchemaTestCase):
 
         self.assertEqual(code, 0, out)
         posts = self.field_posts()
-        self.assertEqual(len(posts), 50)
+        self.assertEqual(len(posts), 131)
         self.assertTrue(all(len(c.json['fields']) == 1 and set(c.json) == {'fields'} for c in posts))
         sent = {(c.params['module'], c.json['fields'][0]['field_label']): c.json['fields'][0] for c in posts}
-        self.assertEqual(len(sent), 50)
+        self.assertEqual(len(sent), 131)
         for key, example in Z3_EXAMPLES.items():
             with self.subTest(field=key):
                 self.assertEqual(sent[key], example)
-        self.assertEqual(self.sleep.call_args_list, [call(1.0)] * 49)   # 1 s apart
+        self.assertEqual(self.sleep.call_args_list, [call(1.0)] * 130)   # 1 s apart
         self.assertIn('CREATED Lead_Language (id ', out)
         self.assertEqual([i for i in schema.plan() if i.action == schema.ADD], [])
 

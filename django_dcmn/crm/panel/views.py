@@ -99,6 +99,8 @@ def panel_open(request):
             return _closed(request, EXPIRED, 403)
         except (TokenReused, BadSignature):
             return _closed(request, USED, 403)
+        if payload.get('a', {}).get('gmail_actor_id') and not flags.gmail_enabled():
+            return _closed(request, messages.DISABLED, 503)
         previous = read_panel_cookie(request) or {}
         state = {'m': payload['m'], 'r': payload['r'], 'a': payload.get('a') or {}, 'sid': payload['jti'],
                  'initials': previous.get('initials', '')}
@@ -109,6 +111,8 @@ def panel_open(request):
     state = read_panel_cookie(request)
     if state is None:
         return _closed(request, OPEN_FROM_ZOHO, 403)
+    if (state.get('a') or {}).get('gmail_actor_id') and not flags.gmail_enabled():
+        return _closed(request, messages.DISABLED, 503)
     if not _allow(request, f'panel:{state.get("sid", "")}'):
         return _closed(request, THROTTLED, 429)
     if 'job' in request.GET:
@@ -127,13 +131,19 @@ def panel_act(request):
     state = read_panel_cookie(request)
     if state is None:
         return _closed(request, OPEN_FROM_ZOHO, 403)
+    ids = state.get('a') or {}
+    if ids.get('gmail_actor_id') and not flags.gmail_enabled():
+        return _closed(request, messages.DISABLED, 503)
     if not _allow(request, f'panel:{state.get("sid", "")}'):
         return _closed(request, THROTTLED, 429)
     if not panel_ref_matches(request.POST.get('panel_ref'), state):
         # The window shows another record than the cookie now names: acting would hit the wrong client.
         logger.warning('crm_panel_stale_window sid=%s', state.get('sid', ''))
         return _closed(request, STALE_PANEL, 409)
-    actor = {'kind': 'panel', 'zoho_user_id': str((state.get('a') or {}).get('zoho_user_id') or '')}
+    if ids.get('gmail_actor_id'):
+        actor = {'kind': 'gmail_user', 'gmail_actor_id': ids['gmail_actor_id']}
+    else:
+        actor = {'kind': 'panel', 'zoho_user_id': str(ids.get('zoho_user_id') or '')}
     response, initials = _act(request, state, caller='panel', actor=actor)
     if initials and initials != state.get('initials'):
         set_panel_cookie(response, {**state, 'initials': initials})   # remembered for the next action

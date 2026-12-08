@@ -302,6 +302,9 @@ CRM_ENGINE_MODE = config('CRM_ENGINE_MODE', default='off')                      
 CRM_ENGINE_TEST_ONLY = config('CRM_ENGINE_TEST_ONLY', default=True, cast=bool)          # only "ZZ TEST" sources
 CRM_SOURCES_ALLOWED = _env_list('CRM_SOURCES_ALLOWED', default='Get_A_Quote_Leads')
 CRM_ACTION_KEYS = config('CRM_ACTION_KEYS', default='')                                 # "caller:key,…"; empty = every call 401
+CRM_GMAIL_ENABLED = config('CRM_GMAIL_ENABLED', default='')
+CRM_GMAIL_OAUTH_CLIENT_ID = config('CRM_GMAIL_OAUTH_CLIENT_ID', default='')
+CRM_GMAIL_ALLOWED_EMAILS = _env_list('CRM_GMAIL_ALLOWED_EMAILS')
 CRM_CREATE_LIMIT_PER_SOURCE_HOUR = config('CRM_CREATE_LIMIT_PER_SOURCE_HOUR', default=10, cast=int)
 CRM_CREATE_LIMIT_GLOBAL_HOUR = config('CRM_CREATE_LIMIT_GLOBAL_HOUR', default=60, cast=int)
 CRM_PANEL_LINK_ALERT_HOUR = config('CRM_PANEL_LINK_ALERT_HOUR', default=30, cast=int)
@@ -342,6 +345,7 @@ REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'].update({
     'quotes_sustained': '20/hour',
     'crm_key': '120/min',
     'crm_panel': '60/min',
+    'crm_gmail': '12/min',
 })
 
 # Each task checks its own flag first, so these entries are harmless while the features are off.
@@ -389,5 +393,60 @@ CELERY_BEAT_SCHEDULE.update({
     'crm-purge-engine-pii-daily': {
         'task': 'crm.tasks.purge_engine_pii',
         'schedule': crontab(hour=3, minute=40),
+    },
+})
+
+
+# ====== BILLING ======
+# Square invoices (`billing`). Every value is read as text, so a bad one can never stop Django or Celery at import;
+# billing/flags.py parses it at call time and falls to the safe value. Set on both Railway services.
+INSTALLED_APPS += ['billing']
+
+# First the login limit (billing/security.py): it refuses and loads no users.
+AUTHENTICATION_BACKENDS = ['billing.security.LoginLimitBackend', 'django.contrib.auth.backends.ModelBackend']
+# The counters of the login limit: the same Redis, 2 seconds, so a Redis that hangs can not hold a login. The timeouts
+# are in the URL: django_redis shares one pool per URL, and OPTIONS here would get (or change) the pool of 'default'.
+CACHES['login'] = {**CACHES['default'], 'LOCATION': CACHES['default']['LOCATION'] + (
+    '&' if '?' in CACHES['default']['LOCATION'] else '?') + 'socket_timeout=2&socket_connect_timeout=2'}
+
+INVOICES_ENABLED = config('INVOICES_ENABLED', default='')                               # only 1|true|yes|on mean on
+INVOICES_MODE = config('INVOICES_MODE', default='')                                     # dry_run|live; empty = dry_run
+INVOICES_TEST_ONLY = config('INVOICES_TEST_ONLY', default='')                           # only 0|false|no|off mean off
+INVOICES_TEST_EMAILS = config('INVOICES_TEST_EMAILS', default='')                       # the only emails of an invoice in test only
+INVOICES_SOURCES_ALLOWED = config('INVOICES_SOURCES_ALLOWED', default='')               # empty = the ten modules
+INVOICES_ZOHO_WRITEBACK = config('INVOICES_ZOHO_WRITEBACK', default='')                 # empty = on
+INVOICES_GMAIL_ENABLED = config('INVOICES_GMAIL_ENABLED', default='')
+INVOICES_EMIT_SIGNALS = config('INVOICES_EMIT_SIGNALS', default='')                     # invoice_paid signals
+INVOICES_NOTIFY_EMAILS = config('INVOICES_NOTIFY_EMAILS', default='')                   # empty → OPS_ALERT_EMAILS
+SQUARE_ENVIRONMENT = config('SQUARE_ENVIRONMENT', default='')                           # sandbox|production; empty = sandbox
+SQUARE_ACCESS_TOKEN = config('SQUARE_ACCESS_TOKEN', default='')                         # secret, set by the owner
+SQUARE_LOCATION_IDS = config('SQUARE_LOCATION_IDS', default='')                         # the first one is the default
+SQUARE_WEBHOOK_URL = config('SQUARE_WEBHOOK_URL', default='')
+SQUARE_WEBHOOK_SIGNATURE_KEY = config('SQUARE_WEBHOOK_SIGNATURE_KEY', default='')       # secret, set by the owner
+SQUARE_FAKE_ALLOWED = False   # never from env; True only in settings_test.py and settings_billing_staging.py
+
+SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = not DEBUG
+
+REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'].update({
+    'billing_panel': '60/min',   # per login
+    'billing_link': '60/min',    # per client IP
+})
+
+CELERY_BEAT_SCHEDULE.update({
+    'billing-tick-every-minute': {
+        'task': 'billing.tasks.tick',
+        'schedule': 60.0,
+    },
+    'billing-reconcile-every-10-minutes': {
+        'task': 'billing.tasks.reconcile_invoices',
+        'schedule': 600.0,
+    },
+    'billing-nightly-sweep': {
+        'task': 'billing.tasks.nightly_sweep',
+        'schedule': crontab(hour=8, minute=15),
+    },
+    'billing-purge-pii-daily': {
+        'task': 'billing.tasks.purge_billing_pii',
+        'schedule': crontab(hour=3, minute=50),
     },
 })

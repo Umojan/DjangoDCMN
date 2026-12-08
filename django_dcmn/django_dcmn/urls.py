@@ -43,6 +43,11 @@ urlpatterns = [
     path('api/apostille/create-order/', ApostilleOrderWithTranslation.as_view(), name='create-apostille-order'),
     path('api/pre-check/submit/', PreCheckWithTranslation.as_view(), name='pre-check-submit'),
     path('api/fingerprinting/submit/', FingerprintingWithTranslation.as_view(), name='fingerprinting-submit'),
+    # Square invoices (INVOICES_ENABLED; must stay above the orders include)
+    path('api/billing/v1/', include('billing.urls_api')),
+    path('api/square/webhook/', include('billing.urls_webhook')),
+    path('billing/panel/', include('billing.urls_panel')),
+    path('billing/i/', include('billing.urls_link')),
     path('api/', include('orders.urls')),
     path('api/reviews/', include('reviews.urls')),
 

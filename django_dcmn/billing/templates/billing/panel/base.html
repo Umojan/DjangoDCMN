@@ -1,0 +1,155 @@
+{% extends "crm/panel/base.html" %}
+{% block title %}Invoice{% endblock %}
+{% block content %}
+<style>
+    :root { --ink: #0f1f3d; --blue: #003e9c; --line: #e3e9f2; --muted: #5d6879; --soft: #f7f9fc; --amber: #92400e; --red: #991b1b; --green: #166534; }
+    body { font-size: 15px; -webkit-font-smoothing: antialiased; }
+    .wrap { padding-bottom: 48px; }
+    html { scroll-padding: 16px 0 120px; }
+    .card { padding: 22px 24px; }
+    h1 { font-size: 21px; letter-spacing: -.01em; line-height: 1.25; } h2 { font-size: 16px; letter-spacing: -.005em; }
+    h3 { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 20px 0 4px; }
+    [data-slot] h3:not(:first-child) { margin-top: 10px; padding-top: 20px; border-top: 1px solid var(--line); }
+    [data-slot] > h3:first-child { margin-top: 2px; } [data-slot] > p.muted { margin: 0; }
+    .clear { display: flex; gap: 10px; align-items: baseline; margin: 0; color: var(--ink); } .clear::before { content: "✓"; color: var(--green); font-weight: 700; }
+    p:last-child { margin-bottom: 0; }
+    .muted { color: var(--muted); }
+    .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+    a.tap { display: inline-flex; align-items: center; min-height: 40px; font-weight: 600; text-decoration: none; }
+    a.tap:hover { text-decoration: underline; }
+    button, .button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 8px 16px; border-radius: 10px; text-decoration: none; }
+    .button { font-weight: 600; border: 1px solid var(--blue); color: var(--blue); background: #fff; }
+    button.primary, .button.primary { background: var(--blue); color: #fff; }
+    button.big { min-height: 52px; width: 100%; font-size: 16px; }
+    button.quiet { border-color: transparent; background: none; padding: 8px 10px; font-weight: 600; }
+    button.quiet:hover { background: #eef3fb; filter: none; }
+    button.danger { border-color: #b91c1c; color: #b91c1c; } button.danger.primary { background: #b91c1c; color: #fff; }
+    button:disabled { opacity: .45; cursor: not-allowed; filter: none; }
+
+    .head { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; }
+    .head .contact { margin: 4px 0 0; overflow-wrap: anywhere; }
+    .badges { display: inline-flex; margin-left: 8px; flex-wrap: wrap; gap: 6px; vertical-align: middle; }
+    .badge { margin: 0; } .badge.state { background: #fef3c7; color: var(--amber); } .badge.PAUSED { background: #fee2e2; color: var(--red); }
+    .facts { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 14px 0 0; padding-top: 14px; border-top: 1px solid var(--line); }
+    .facts div { min-width: 0; } .facts dt { font-size: 12px; color: var(--muted); } .facts dd { margin: 1px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+
+    .steps { display: flex; gap: 8px; list-style: none; margin: 0 4px 16px; padding: 0; counter-reset: step; color: var(--muted); }
+    .steps li { flex: 1; display: flex; align-items: center; gap: 10px; counter-increment: step; }
+    .steps li::before { content: counter(step); flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; border: 1.5px solid #c3cddb; background: #fff; font-size: 13px; font-weight: 700; }
+    .steps li:not(:last-child)::after { content: ""; flex: 1; height: 1.5px; background: #d5dde9; margin-right: 4px; }
+    .steps li:last-child { flex: none; margin-left: 4px; }
+    .steps li[aria-current] { color: var(--ink); font-weight: 700; } .steps li[aria-current]::before { background: var(--blue); border-color: var(--blue); color: #fff; }
+    .steps li.past { color: var(--ink); } .steps li.past::before { content: "✓"; border-color: var(--blue); color: var(--blue); }
+
+    .msg { border-left: 4px solid #6f9bd8; line-height: 1.5; }
+    .msg p { color: inherit; margin: 0 0 4px; } .msg p:last-child { margin: 0; }
+    .msg.error { border-color: #dc2626; } .msg.error a { color: inherit; font-weight: 600; text-decoration-color: #e5a3a3; text-underline-offset: 3px; } .msg.error ul { margin: 6px 0 0; padding: 0 0 0 18px; } .msg.error li { margin: 3px 0; }
+    .msg.warn { background: #fffaeb; border-color: #d97706; color: #6b3706; }
+    .msg.ok { background: #f0fdf4; border-color: #16a34a; color: #14532d; }
+    .card .msg { margin: 12px 0 0; }
+
+    .chip { font-size: 12.5px; font-weight: 600; padding: 3px 10px; }
+    .chip.deposit { background: #dbeafe; color: #1e40af; } .chip.paid { background: #dcfce7; color: var(--green); }
+    .chip.unpaid { background: #fef3c7; color: var(--amber); } .chip.canceled { background: #e8ecf2; color: #475569; }
+    .chip.suggested { background: #eaf1fc; color: var(--blue); } .chip.overdue { background: #fee2e2; color: var(--red); }
+    .chip.refunded { background: #ffedd5; color: #9a3412; } .chip.draft { background: #f1f5f9; color: #334155; box-shadow: inset 0 0 0 1px #cbd5e1; }
+
+    .inv { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 2px 16px; padding: 16px 0 14px; border-top: 1px solid var(--line); }
+    h3 + .inv, h3 + p + .inv, summary + .inv { border-top: 0; padding-top: 8px; } .inv:has(.acts) { padding-bottom: 8px; } .inv:has(.pick) { padding-bottom: 18px; }
+    .inv .name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-weight: 700; }
+    .inv .name span.t { font-weight: 500; color: var(--muted); }
+    .inv .sub { color: var(--muted); font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
+    .inv .sum { text-align: right; font-weight: 700; font-size: 16px; } .inv .part { text-align: right; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
+    .inv .keep, .inv .late { white-space: nowrap; }
+    .inv .late { color: var(--red); font-weight: 600; }
+    .inv .acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; }
+    .inv .pick { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+    .meter { display: block; height: 5px; border-radius: 5px; background: #e3e9f2; overflow: hidden; } .meter i { display: block; height: 100%; border-radius: 5px; background: #2f6fd0; } .meter.paid i { background: #16a34a; } .inv .meter { grid-column: 1 / -1; margin: 8px 0 2px; }
+    .inv .acts button.quiet { margin-left: -10px; }
+    .acts a.tap, .acts button { font-size: 14px; }
+
+    .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; } .fields .wide { grid-column: 1 / -1; }
+    .field > span, .field > label, legend.lab { display: block; font-size: 13px; font-weight: 600; color: #374151; margin: 0 0 5px; padding: 0; }
+    .field .opt { font-weight: 400; color: var(--muted); }
+    .field input, .field select, .field textarea, .cell input, .cell select { font: inherit; width: 100%; min-height: 42px; border: 1px solid #c9d3e0; border-radius: 10px; padding: 8px 11px; box-sizing: border-box; background: #fff; color: var(--ink); }
+    .field select, .cell select { appearance: none; -webkit-appearance: none; padding-right: 36px; text-overflow: ellipsis; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none'%3E%3Cpath d='m1.5 1.5 4.5 4.5 4.5-4.5' stroke='%235d6879' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 14px center; }
+    .field input:focus, .field select:focus, .cell input:focus, .cell select:focus { border-color: var(--blue); outline: 3px solid #003e9c22; outline-offset: 0; }
+    [aria-invalid="true"] { border-color: #dc2626 !important; background: #fffafa !important; }
+    input[readonly] { background: var(--soft) !important; color: #475569 !important; border-color: var(--line) !important; }
+    .hint { font-size: 13px; color: var(--muted); margin: 5px 0 0; } .hint.bad { color: var(--red); } .hint.amber { color: var(--amber); }
+    .money { position: relative; display: block; } .money::before { content: "$"; position: absolute; left: 12px; top: 0; bottom: 0; display: flex; align-items: center; color: var(--muted); } .money input { padding-left: 23px; font-variant-numeric: tabular-nums; }
+    fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+
+    .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .choice { position: relative; display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border: 1.5px solid #cfd8e5; border-radius: 12px; cursor: pointer; background: #fff; }
+    .choice:hover { border-color: #8fb0de; } .choice:has(input:checked) { border-color: var(--blue); background: #f3f7fe; box-shadow: inset 0 0 0 .5px var(--blue); }
+    .choice:has([aria-invalid]) { border-color: #dc2626; background: #fffafa; }
+    .choice:has(input:disabled) { cursor: not-allowed; background: var(--soft); color: var(--muted); } .choice:has(input:focus-visible) { outline: 2px solid var(--blue); outline-offset: 2px; }
+    .choice input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--blue); }
+    .choice b { display: block; font-weight: 700; } .choice small { display: block; font-size: 13.5px; color: var(--muted); line-height: 1.45; margin-top: 2px; overflow-wrap: anywhere; }
+    .choice.slim { padding: 9px 14px; align-items: center; min-height: 40px; box-sizing: border-box; } .choice.slim input { margin: 0; } .choice.slim b { font-weight: 600; }
+    .stack { display: grid; gap: 10px; }
+    .tick { display: flex; gap: 10px; align-items: flex-start; padding: 9px 0; min-height: 22px; cursor: pointer; line-height: 1.45; } .tick input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--blue); }
+
+    .spin { display: inline-block; width: 16px; height: 16px; border-radius: 50%; border: 2.5px solid #c8d6ec; border-top-color: var(--blue); animation: spin .8s linear infinite; vertical-align: -3px; margin-right: 10px; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .wait { display: flex; align-items: center; min-height: 40px; color: var(--muted); }
+
+    .bill { width: 100%; border-collapse: collapse; } .bill th { text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); padding: 0 0 8px; }
+    .bill td { padding: 11px 0; border-top: 1px solid var(--line); vertical-align: top; } .bill td.num, .bill th.num { text-align: right; padding-left: 16px; }
+    .bill b { font-weight: 600; } .bill small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; overflow-wrap: anywhere; }
+    .sums { margin: 0; border-top: 1px solid var(--line); padding-top: 10px; } .sums div { display: flex; justify-content: space-between; gap: 16px; padding: 5px 0; } .sums dd { margin: 0; } .sums dt { color: var(--muted); }
+    .sums .total { padding-top: 4px; font-size: 22px; font-weight: 700; letter-spacing: -.015em; } .sums .total dt { color: var(--ink); }
+    .plan { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-top: 16px; }
+    .plan > div { position: relative; background: #f3f7fe; border-radius: 12px; padding: 13px 16px; } .plan span { display: block; font-size: 13.5px; color: var(--muted); } .plan b { display: block; font-size: 19px; letter-spacing: -.01em; margin: 1px 0; } .plan .chip { position: absolute; top: 13px; right: 14px; font-size: 12.5px; }
+    .kv { display: grid; grid-template-columns: max-content 1fr; gap: 8px 20px; margin: 0; } .kv dt { color: var(--muted); } .kv dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; } .kv dd small { display: block; font-weight: 400; color: var(--muted); font-size: 13.5px; }
+
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; background: #94a3b8; } .dot.clean { background: #16a34a; } .dot.dirty, .dot.retry { background: #2f6fd0; } .dot.blocked, .dot.stuck, .dot.off { background: #d97706; }
+    .foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 20px 4px 0; color: var(--muted); font-size: 13.5px; } .foot form { margin: 0; } .foot button { font-size: 13.5px; }
+    [hidden] { display: none !important; }
+    .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    @media (max-width: 560px) {
+        .badges { margin: 4px 0 0; display: flex; }
+        .wrap { padding: 12px 10px 40px; } .card { padding: 18px 16px; border-radius: 12px; }
+        .fields, .choices { grid-template-columns: 1fr; } .head { flex-direction: column; gap: 0; } .facts { margin-top: 6px; }
+        .steps li::after { display: none; } .steps { justify-content: space-between; } .steps li { flex: none; gap: 8px; }
+        .bill .unit { display: none; } .kv { grid-template-columns: 1fr; gap: 0; } .kv dd { margin-bottom: 10px; } .kv dd:last-child { margin: 0; }
+        .inv .name span.t { order: 3; width: 100%; }
+    }
+    @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
+</style>
+{% if state %}
+<header class="card">
+    <div class="head">
+        <div>
+            <h1>{{ source.name|default:"Client" }} <span class="badges"><span class="badge">Invoice</span>{% for word in badges %}<span class="badge state {{ word }}">{{ word }}</span>{% endfor %}</span></h1>
+            <p class="contact muted">{{ source.email }}{% if source.email and source.phone %} · {% endif %}{{ source.phone }}{% if not source.email and not source.phone %}No email or phone in Zoho{% endif %}</p>
+        </div>
+        <a class="tap" href="{{ source.url }}" target="_blank" rel="noopener noreferrer">{{ source.title|default:"Zoho record" }}&nbsp;↗</a>
+    </div>
+    {% if details or closed_stage %}
+    <dl class="facts">
+        {% for label, text in details %}<div><dt>{{ label }}</dt><dd>{{ text }}</dd></div>{% endfor %}
+        {% if closed_stage %}<div><dt>Stage</dt><dd>{{ closed_stage }}</dd></div>{% endif %}
+    </dl>
+    {% endif %}
+</header>
+{% if step %}
+<ol class="steps">
+    <li{% if step == 1 %} aria-current="step"{% else %} class="past"{% endif %}>Invoice</li>
+    <li{% if step == 2 %} aria-current="step"{% elif step > 2 %} class="past"{% endif %}>Review</li>
+    <li{% if step == 3 %} aria-current="step"{% endif %}>Done</li>
+</ol>
+{% endif %}
+{% endif %}
+{% if paused %}<div class="msg warn" role="status">{{ paused }}</div>{% endif %}
+{% if error %}<div class="msg error" id="error" role="alert" tabindex="-1">{% if error.place %}<a href="#{{ error.place }}">{{ error.text }}</a>{% else %}{{ error.text }}{% endif %}</div>{% endif %}
+<main>{% block panel %}{% endblock %}</main>
+{% if login %}
+<footer class="foot">
+    <span>Signed in as <b>{{ login }}</b></span>
+    <form method="post" action="{% url 'admin:logout' %}">{% csrf_token %}<input type="hidden" name="next" value="{{ page_url }}"><button class="quiet" type="submit">Sign out</button></form>
+</footer>
+{% endif %}
+{% endblock %}

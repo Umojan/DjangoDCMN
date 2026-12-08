@@ -1,0 +1,20 @@
+<div class="inv">
+    <div class="name">{{ row.name }}{% if row.title %}<span class="t">{{ row.title }}</span>{% endif %}<span class="chip {{ row.chip.css }}">{{ row.chip.word }}</span></div>
+    <div class="sum num">{{ row.total }}</div>
+    <div class="sub">{{ row.ref }}{% if row.home %} · {{ row.home }}{% endif %}{% if row.date %} · {{ row.date }}{% endif %}{% if row.due and row.open %} · {% if row.overdue %}<span class="late">overdue since {{ row.due }}</span>{% else %}<span class="keep">due {{ row.due }}</span>{% endif %}{% endif %}{% if row.lines %}<br>{{ row.lines }}{% endif %}{% if row.recipient %}<br>{{ row.recipient }}{% endif %}</div>
+    <div class="part num">{% if row.paid %}paid {{ row.paid }}{% endif %}{% if row.open %}{% if row.paid %}<br>{% endif %}balance {{ row.balance }}{% endif %}</div>
+    {% if row.paid and row.open %}<span class="meter" aria-hidden="true"><i style="width:{{ row.percent }}%"></i></span>{% endif %}
+    {% if row.url or row.details or row.detach %}
+    <div class="acts">
+        {% if row.url %}<a class="tap" href="{{ row.url }}" target="_blank" rel="noopener noreferrer">Open</a>{% endif %}
+        {% if row.details %}<a class="tap" href="{{ row.details }}">Details</a>{% endif %}
+        {% if row.detach %}<button class="quiet" type="submit" name="detach" value="{{ row.public_id }}" formnovalidate>{{ words.not }}</button>{% endif %}
+    </div>
+    {% endif %}
+    {% if pick %}
+    <div class="pick" role="radiogroup" aria-label="{{ words.here }}: {{ row.name }}">
+        <label class="choice slim"><input type="radio" name="decide:{{ row.public_id }}" value="same"{% if row.choice == "same" %} checked{% endif %}><b>{{ words.same }}</b></label>
+        <label class="choice slim"><input type="radio" name="decide:{{ row.public_id }}" value="not"{% if row.choice == "not" %} checked{% endif %}><b>{{ words.not }}</b></label>
+    </div>
+    {% endif %}
+</div>

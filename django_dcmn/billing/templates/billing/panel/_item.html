@@ -1,0 +1,9 @@
+<div class="item" data-item>
+    <input type="hidden" name="line_item" value="{{ row.item }}">
+    <label class="cell name"><span class="sr">Item</span>{% if row.item %}<input type="hidden" name="line_name" value="{{ row.name }}"><span class="what"><b>{{ row.name }}</b>{% if row.suggested %}<span class="chip suggested">suggested</span>{% endif %}</span>{% else %}<input type="text" name="line_name" maxlength="255" value="{{ row.name }}" placeholder="What is it for?"{% if place in bad %} aria-invalid="true"{% endif %}>{% endif %}</label>
+    <label class="cell"><span class="lab">Qty</span><input type="text" inputmode="numeric" name="line_quantity" maxlength="2" value="{{ row.quantity }}"{% if place in bad %} aria-invalid="true"{% endif %}></label>
+    <label class="cell"><span class="lab">Unit price</span><span class="money"><input type="text" inputmode="decimal" name="line_unit" maxlength="13" value="{{ row.unit }}" placeholder="0.00"{% if row.item %} readonly tabindex="-1"{% elif place in bad %} aria-invalid="true"{% endif %}></span></label>
+    <div class="cell sum num"><span class="lab">Total</span><output data-total>$0.00</output></div>
+    <button class="quiet drop" type="button" data-drop aria-label="Remove this item"><span aria-hidden="true">✕</span></button>
+    <label class="cell memo"><span class="sr">Note printed on the invoice</span><input type="text" name="line_note" maxlength="200" value="{{ row.note }}" placeholder="+ Note on the invoice"></label>
+</div>

@@ -1,0 +1,9 @@
+{
+  "scopes": [
+    "INVOICES_READ",
+    "INVOICES_WRITE"
+  ],
+  "expires_at": "",
+  "client_id": "sq0idp-EXAMPLE",
+  "merchant_id": "MLEXAMPLE"
+}

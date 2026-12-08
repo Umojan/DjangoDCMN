@@ -1,0 +1,187 @@
+{
+  "bad_request": {
+    "status": 400,
+    "body": {
+      "errors": [
+        {
+          "category": "INVALID_REQUEST_ERROR",
+          "code": "BAD_REQUEST",
+          "detail": "Text for developers: jane@example.com",
+          "field": "invoice.payment_requests[0].due_date"
+        }
+      ]
+    }
+  },
+  "invalid_phone": {
+    "status": 400,
+    "body": {
+      "errors": [
+        {
+          "category": "INVALID_REQUEST_ERROR",
+          "code": "INVALID_PHONE_NUMBER",
+          "detail": "Text for developers: jane@example.com",
+          "field": "phone_number"
+        }
+      ]
+    }
+  },
+  "key_reused": {
+    "status": 400,
+    "body": {
+      "errors": [
+        {
+          "category": "INVALID_REQUEST_ERROR",
+          "code": "IDEMPOTENCY_KEY_REUSED",
+          "detail": "Text for developers: jane@example.com",
+          "field": "idempotency_key"
+        }
+      ]
+    }
+  },
+  "unauthorized": {
+    "status": 401,
+    "body": {
+      "errors": [
+        {
+          "category": "AUTHENTICATION_ERROR",
+          "code": "UNAUTHORIZED",
+          "detail": "Text for developers: jane@example.com"
+        }
+      ]
+    }
+  },
+  "forbidden": {
+    "status": 403,
+    "body": {
+      "errors": [
+        {
+          "category": "AUTHENTICATION_ERROR",
+          "code": "INSUFFICIENT_SCOPES",
+          "detail": "Text for developers: jane@example.com"
+        }
+      ]
+    }
+  },
+  "no_plan": {
+    "status": 403,
+    "body": {
+      "errors": [
+        {
+          "category": "MERCHANT_SUBSCRIPTION_ERROR",
+          "code": "MERCHANT_SUBSCRIPTION_NOT_FOUND",
+          "detail": "Text for developers: jane@example.com"
+        }
+      ]
+    }
+  },
+  "not_found": {
+    "status": 404,
+    "body": {
+      "errors": [
+        {
+          "category": "INVALID_REQUEST_ERROR",
+          "code": "NOT_FOUND",
+          "detail": "Text for developers: jane@example.com"
+        }
+      ]
+    }
+  },
+  "conflict": {
+    "status": 409,
+    "body": {
+      "errors": [
+        {
+          "category": "INVALID_REQUEST_ERROR",
+          "code": "CONFLICT",
+          "detail": "Text for developers: jane@example.com",
+          "field": "version"
+        }
+      ]
+    }
+  },
+  "version": {
+    "status": 400,
+    "body": {
+      "errors": [
+        {
+          "category": "INVALID_REQUEST_ERROR",
+          "code": "VERSION_MISMATCH",
+          "detail": "Text for developers: jane@example.com",
+          "field": "version"
+        }
+      ]
+    }
+  },
+  "gone": {
+    "status": 410,
+    "body": {
+      "errors": [
+        {
+          "category": "API_ERROR",
+          "code": "GONE",
+          "detail": "Text for developers: jane@example.com"
+        }
+      ]
+    }
+  },
+  "rate": {
+    "status": 429,
+    "body": {
+      "errors": [
+        {
+          "category": "RATE_LIMIT_ERROR",
+          "code": "RATE_LIMITED",
+          "detail": "Text for developers: jane@example.com"
+        }
+      ]
+    }
+  },
+  "server": {
+    "status": 500,
+    "body": {
+      "errors": [
+        {
+          "category": "API_ERROR",
+          "code": "INTERNAL_SERVER_ERROR",
+          "detail": "Text for developers: jane@example.com"
+        }
+      ]
+    }
+  },
+  "temporary": {
+    "status": 400,
+    "body": {
+      "errors": [
+        {
+          "category": "API_ERROR",
+          "code": "TEMPORARY_ERROR",
+          "detail": "Text for developers: jane@example.com"
+        }
+      ]
+    }
+  },
+  "unavailable": {
+    "status": 503,
+    "body": {
+      "errors": [
+        {
+          "category": "API_ERROR",
+          "code": "SERVICE_UNAVAILABLE",
+          "detail": "Text for developers: jane@example.com"
+        }
+      ]
+    }
+  },
+  "timeout": {
+    "status": 504,
+    "body": {
+      "errors": [
+        {
+          "category": "API_ERROR",
+          "code": "GATEWAY_TIMEOUT",
+          "detail": "Text for developers: jane@example.com"
+        }
+      ]
+    }
+  }
+}

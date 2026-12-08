@@ -1,0 +1,161 @@
+{
+  "order": {
+    "id": "ORDEXAMPLE1",
+    "location_id": "LEXAMPLE1",
+    "reference_id": "AP-6686316000033717099",
+    "customer_id": "CUSTEXAMPLE1",
+    "line_items": [
+      {
+        "uid": "l1",
+        "name": "Apostille Service",
+        "quantity": "2",
+        "note": "Text",
+        "item_type": "ITEM",
+        "applied_discounts": [
+          {
+            "uid": "ad1",
+            "discount_uid": "d1",
+            "applied_money": {
+              "amount": 2500,
+              "currency": "USD"
+            }
+          }
+        ],
+        "base_price_money": {
+          "amount": 12500,
+          "currency": "USD"
+        },
+        "variation_total_price_money": {
+          "amount": 25000,
+          "currency": "USD"
+        },
+        "gross_sales_money": {
+          "amount": 25000,
+          "currency": "USD"
+        },
+        "total_tax_money": {
+          "amount": 0,
+          "currency": "USD"
+        },
+        "total_discount_money": {
+          "amount": 2500,
+          "currency": "USD"
+        },
+        "total_money": {
+          "amount": 22500,
+          "currency": "USD"
+        },
+        "total_service_charge_money": {
+          "amount": 0,
+          "currency": "USD"
+        }
+      }
+    ],
+    "discounts": [
+      {
+        "uid": "d1",
+        "name": "Follow-up 10%",
+        "type": "FIXED_AMOUNT",
+        "scope": "LINE_ITEM",
+        "amount_money": {
+          "amount": 2500,
+          "currency": "USD"
+        },
+        "applied_money": {
+          "amount": 2500,
+          "currency": "USD"
+        }
+      }
+    ],
+    "metadata": {
+      "dcmn_invoice": "0b5c6a8e-0000-4000-8000-000000000001",
+      "dcmn_generation": "1"
+    },
+    "created_at": "2026-12-04T15:04:05.678Z",
+    "updated_at": "2026-12-04T15:04:05.678Z",
+    "state": "COMPLETED",
+    "version": 5,
+    "total_tax_money": {
+      "amount": 0,
+      "currency": "USD"
+    },
+    "total_discount_money": {
+      "amount": 2500,
+      "currency": "USD"
+    },
+    "total_tip_money": {
+      "amount": 0,
+      "currency": "USD"
+    },
+    "total_service_charge_money": {
+      "amount": 0,
+      "currency": "USD"
+    },
+    "total_money": {
+      "amount": 22500,
+      "currency": "USD"
+    },
+    "net_amounts": {
+      "total_money": {
+        "amount": 22500,
+        "currency": "USD"
+      },
+      "tax_money": {
+        "amount": 0,
+        "currency": "USD"
+      },
+      "discount_money": {
+        "amount": 2500,
+        "currency": "USD"
+      },
+      "tip_money": {
+        "amount": 0,
+        "currency": "USD"
+      },
+      "service_charge_money": {
+        "amount": 0,
+        "currency": "USD"
+      }
+    },
+    "net_amount_due_money": {
+      "amount": 0,
+      "currency": "USD"
+    },
+    "source": {
+      "name": "Example app"
+    },
+    "closed_at": "2026-12-04T15:04:05.678Z",
+    "tenders": [
+      {
+        "id": "PAYEXAMPLE1",
+        "location_id": "LEXAMPLE1",
+        "transaction_id": "ORDEXAMPLE1",
+        "created_at": "2026-12-04T15:04:05.678Z",
+        "amount_money": {
+          "amount": 11250,
+          "currency": "USD"
+        },
+        "tip_money": {
+          "amount": 0,
+          "currency": "USD"
+        },
+        "type": "CARD",
+        "card_details": {
+          "status": "CAPTURED"
+        }
+      },
+      {
+        "id": "TENDEREXAMPLE2",
+        "location_id": "LEXAMPLE1",
+        "transaction_id": "ORDEXAMPLE1",
+        "created_at": "2026-12-04T15:04:05.678Z",
+        "amount_money": {
+          "amount": 11250,
+          "currency": "USD"
+        },
+        "type": "CARD",
+        "payment_id": "PAYEXAMPLE2"
+      }
+    ]
+  }
+}

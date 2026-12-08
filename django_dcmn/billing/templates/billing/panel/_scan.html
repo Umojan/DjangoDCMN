@@ -1,0 +1,63 @@
+{% if part != "customer" %}<div data-slot="existing" data-scan="{{ scan.state }}" data-blocks="{% if scan.blocks %}1{% endif %}">
+{% if payment_hint %}<p class="chip unpaid" style="display:inline-block; margin:0 0 10px">{{ payment_hint }}</p>{% endif %}
+{% if scan.state == "running" %}
+    <div class="wait" role="status"><span class="spin"></span><span>{{ msg.LOOKING }}</span></div>
+{% elif scan.state == "failed" %}
+    <div class="msg error" role="alert"><p>{{ scan.text }}</p></div>
+    <p style="margin:10px 0 0"><button type="submit" name="op" value="rescan" formnovalidate>Try again</button></p>
+{% else %}
+    {% if scan.text %}<div class="msg warn" role="status" style="margin:0 0 4px">{{ scan.text }}</div>{% endif %}
+    {% if nothing and not scan.text %}<p class="clear">{{ msg.NO_INVOICES }}</p>{% endif %}
+    {% if this %}<h3>{{ words.here }}</h3>{% for row in this %}{% include "billing/panel/_row.html" with pick=False %}{% endfor %}{% endif %}
+    {% if decide %}
+    <h3 id="decide">Please decide</h3>
+    <p class="muted" style="margin:0 0 10px">{{ msg.DECIDE }}</p>
+    {% if decide|length > 1 %}<button type="button" data-none style="margin-bottom:10px">{{ words.none }}</button>{% endif %}
+    {% for row in decide %}{% include "billing/panel/_row.html" with pick=True %}{% endfor %}
+    {% endif %}
+    <div class="msg warn" id="extra" data-extra="{% if extra.needed %}1{% endif %}"{% if not extra.needed %} hidden{% endif %}>
+        {% for text in extra.texts %}<p><b>{{ text }}</b></p>{% empty %}<p><b>{% if extra.needed %}{{ msg.EXTRA_PAID }}{% else %}{{ msg.EXTRA_PICKED }}{% endif %}</b></p>{% endfor %}
+        <label class="tick"><input type="checkbox" name="extra"{% if extra.ticked %} checked{% endif %}><span>This is an extra charge, not a duplicate</span></label>
+        <label class="field"><span>Reason</span><input type="text" name="extra_reason" maxlength="200" value="{{ extra.reason }}" placeholder="For example: second document added"></label>
+    </div>
+    {% if other and not this and not decide %}<p class="clear">{{ nothing_here }}</p>{% endif %}
+    {% if other %}
+    <details style="margin-top:14px"><summary style="cursor:pointer; min-height:40px; display:list-item; font-weight:600; line-height:40px">Other orders of this client ({{ other|length }}) · {{ other_summary }}</summary>
+    {% for row in other %}{% include "billing/panel/_row.html" with pick=False %}{% endfor %}</details>
+    {% endif %}
+{% endif %}
+</div>{% endif %}
+{% if part != "existing" %}<div data-slot="customer" id="customer" data-zoho-email="{{ customer.zoho_email }}" data-zoho-phone="{{ customer.zoho_phone }}">
+{% if scan.state == "running" %}
+    <div class="wait"><span class="spin"></span><span>{{ msg.LOOKING }}</span></div>
+{% elif scan.state == "failed" %}
+    <p class="muted">Not known until Square answers.</p>
+{% else %}
+    {% if customer.overflow %}<div class="msg warn" style="margin:0 0 12px">{{ msg.CUSTOMER_OVERFLOW }}</div>{% endif %}
+    {% if not customer.profiles %}
+    <p class="muted">{{ msg.CUSTOMER_NEW }}</p><input type="hidden" name="customer" value="new">
+    {% elif customer.one %}{% with profile=customer.profiles.0 %}
+    <p class="clear"><span>Found in Square: <b>{{ profile.name }}</b>{% if profile.email %}, {{ profile.email }}{% endif %}{% if profile.phone %} · <span class="num">{{ profile.phone }}</span>{% endif %}</span></p>
+    {% if profile.other %}<p class="hint amber">{{ msg.CUSTOMER_OTHER }}</p>{% endif %}
+    <input type="hidden" name="customer" value="{{ profile.id }}" data-email="{{ profile.email_key }}" data-phone="{{ profile.phone_key }}" data-proof="{% if profile.proof %}1{% endif %}">
+    {% endwith %}{% else %}
+    <fieldset class="stack"><legend class="lab">{% if customer.profiles|length == 1 %}{{ msg.CUSTOMER_MAYBE }}{% else %}{{ customer.profiles|length }} profiles in Square fit this client. Choose one.{% endif %}</legend>
+    {% for profile in customer.profiles %}
+    <label class="choice"><input type="radio" name="customer" value="{{ profile.id }}" data-email="{{ profile.email_key }}" data-phone="{{ profile.phone_key }}" data-proof="{% if profile.proof %}1{% endif %}"{% if profile.chosen %} checked{% endif %}>
+        <span><b>{{ profile.name }}</b><small>{{ profile.email|default:"no email" }} · {{ profile.phone|default:"no phone" }}</small><small>Created {{ profile.created|default:"-" }} · {{ profile.open_count }} open invoice{{ profile.open_count|pluralize }}</small>{% if profile.other %}<small style="color:#92400e">{{ msg.CUSTOMER_OTHER }}</small>{% endif %}</span></label>
+    {% endfor %}
+    <label class="choice"><input type="radio" name="customer" value="new"{% if customer.new %} checked{% endif %}><span><b>None of these, create a new profile</b></span></label>
+    </fieldset>
+    <label class="tick" data-when="new" hidden><input type="checkbox" name="checked"{% if values.checked %} checked{% endif %}><span>I checked the list</span></label>
+    {% endif %}
+    <div class="msg warn" data-when="differs" hidden>
+        <p>Square will email <b data-to></b>, not <b data-from></b>. To change it, edit the customer in Square and press Look again.</p>
+        <div class="pick" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:10px">
+            <label class="choice slim"><input type="radio" name="mail" value="profile"><b>Send to <span data-to></span></b></label>
+            <label class="choice slim"><input type="radio" name="mail" value="link"{% if values.mail == "link" %} checked{% endif %}><b>Only give me the link</b></label>
+        </div>
+    </div>
+    <label class="tick" data-when="no-email" hidden><input type="checkbox" name="add_email"{% if values.add_email %} checked{% endif %}><span>Add this email to the Square profile</span></label>
+    <label class="tick" data-when="no-phone" hidden><input type="checkbox" name="add_phone"{% if values.add_phone %} checked{% endif %}><span>Add this phone to the Square profile</span></label>
+{% endif %}
+</div>{% endif %}

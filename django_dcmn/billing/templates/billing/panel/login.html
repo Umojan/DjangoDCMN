@@ -1,0 +1,11 @@
+{% extends "admin/login.html" %}
+{# The sign-in page in the colors of the panel: the first screen of every manager. #}
+{% block extrastyle %}{{ block.super }}
+<style>
+    .login { --header-bg: #0f1f3d; --header-color: #fff; --accent: #fff; --header-branding-color: #fff; --button-bg: #003e9c; --default-button-bg: #003e9c; --button-hover-bg: #00327e; --default-button-hover-bg: #00327e; --primary: #003e9c; }
+    .login #container { border-radius: 14px; }
+    .login .submit-row input { border-radius: 10px; min-height: 42px; }
+    .login .form-row #id_username, .login .form-row #id_password { border-radius: 10px; min-height: 42px; }
+    .login .theme-toggle { display: none; }
+</style>
+{% endblock %}

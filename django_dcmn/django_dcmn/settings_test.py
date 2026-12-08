@@ -25,6 +25,7 @@ CACHES = {
         'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
     }
 }
+CACHES['login'] = CACHES['default']   # one memory: cache.clear() of a test clears both
 CELERY_TASK_ALWAYS_EAGER = True
 CELERY_BROKER_URL = 'memory://'
 CELERY_RESULT_BACKEND = 'cache+memory://'
@@ -35,3 +36,10 @@ ZOHO_APPLICATIONS_OWNER_IDS = []
 TURNSTILE_SECRET_KEY = ''
 QUOTE_TURNSTILE_SECRET_KEY = ''
 PII_HASH_SALT = 'test-only-pii-hash-salt-0123456789abcdef'   # QUOTE_V3_ENABLED refuses a missing salt
+# Square invoices: FakeSquare only, and nothing inherited from .env.
+SQUARE_FAKE_ALLOWED = True
+INVOICES_ENABLED = INVOICES_MODE = INVOICES_TEST_ONLY = INVOICES_TEST_EMAILS = INVOICES_SOURCES_ALLOWED = ''
+INVOICES_ZOHO_WRITEBACK = INVOICES_GMAIL_ENABLED = INVOICES_EMIT_SIGNALS = INVOICES_NOTIFY_EMAILS = ''
+SQUARE_ENVIRONMENT = SQUARE_ACCESS_TOKEN = SQUARE_LOCATION_IDS = ''
+SQUARE_WEBHOOK_URL = SQUARE_WEBHOOK_SIGNATURE_KEY = ''
+PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']   # test logins only: PBKDF2 makes the suite slow

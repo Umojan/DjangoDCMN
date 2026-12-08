@@ -1,0 +1,11 @@
+{% if note %}<div class="msg warn" role="status" style="margin:0 0 12px">{{ note }}</div>{% endif %}
+<fieldset class="stack">
+    <legend class="lab">What is this invoice for?</legend>
+    <div class="orders">{% for row in open_rows %}<a href="{{ row.url }}"><span><b>{{ row.title }}</b><small>{{ row.module }}{% if row.details %} · {{ row.details }}{% endif %}</small></span></a>{% endfor %}</div>
+    <label class="choice slim"><input type="radio" checked><span><b>No order: bill the client directly</b></span></label>
+</fieldset>
+{% if closed_rows %}
+<h3>Closed orders</h3>
+<div class="orders">{% for row in closed_rows %}<a href="{{ row.url }}"><span><b>{{ row.title }}</b><small>{{ row.module }}{% if row.details %} · {{ row.details }}{% endif %}</small></span></a>{% endfor %}</div>
+{% endif %}
+{% if partial %}<p class="hint amber">{{ partial }}</p>{% endif %}

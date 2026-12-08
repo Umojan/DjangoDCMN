@@ -1,0 +1,37 @@
+{% extends "billing/panel/base.html" %}
+{% block title %}Unlinked Square invoices{% endblock %}
+{% block panel %}
+<style>
+    .intro { margin: 4px 4px 18px; } .intro p { margin: 6px 0 0; max-width: 560px; }
+    .un { padding: 18px 0; border-top: 1px solid var(--line); } .un:first-of-type { border-top: 0; padding-top: 2px; } .un .inv { border: 0; padding: 0; }
+    .un .do { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; } .un form { margin: 0; } .un .paste { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; flex: 1 1 100%; } .un:last-of-type { padding-bottom: 0; }
+    @media (max-width: 560px) { .un .do form:not(.paste):has([name=record]) { flex: 1 1 100%; } .un .do form:has([name=record]) button { width: 100%; } }
+    .un .client { margin: 10px 0 0; padding: 9px 13px; background: #f3f7fe; border-radius: 10px; font-weight: 600; overflow-wrap: anywhere; } .pages { display: flex; justify-content: space-between; align-items: center; }
+</style>
+<div class="intro"><h1>Unlinked Square invoices</h1><p>Made by hand in Square and on no Zoho record yet. Put each on its order, or mark it as not an order.</p></div>
+<section class="card">
+    <h2>{{ count }} to look at</h2>
+    {% for row in rows %}
+    <div class="un">
+        <div class="inv">
+            <div class="name">{{ row.name }}{% if row.title %}<span class="t">{{ row.title }}</span>{% endif %}<span class="chip {{ row.chip.css }}">{{ row.chip.word }}</span></div><div class="sum num">{{ row.total }}</div>
+            <div class="sub">{{ row.date }}{% if row.lines %}{% if row.date %} · {% endif %}{{ row.lines }}{% endif %}</div>
+        </div>
+        {% if row.client %}<p class="client">{{ row.client }}</p>{% endif %}
+        <div class="do">
+            {% for item in row.candidates %}<form method="post">{% csrf_token %}<input type="hidden" name="invoice" value="{{ row.public_id }}"><input type="hidden" name="record" value="{{ item.value }}"><button type="submit" name="op" value="attach">Put on {{ item.text }}</button></form>{% endfor %}
+            <form method="post" class="paste">{% csrf_token %}<input type="hidden" name="invoice" value="{{ row.public_id }}"><label class="field"><span class="sr">Zoho record link</span><input type="text" name="link" placeholder="Paste a Zoho record link"></label><button type="submit" name="op" value="attach">Attach</button></form>
+        </div>
+        <div class="do" style="margin:4px 0 0 -10px">
+            <form method="post">{% csrf_token %}<input type="hidden" name="invoice" value="{{ row.public_id }}"><button class="quiet" type="submit" name="op" value="show">Show client</button><button class="quiet" type="submit" name="op" value="not_order">Not an order</button></form>
+        </div>
+    </div>
+    {% empty %}<p class="muted">Nothing to link. New hand-made invoices appear here when a scan or the nightly check finds them.</p>{% endfor %}
+    {% if pager.paginator.num_pages > 1 %}<div class="pages">{% if pager.has_previous %}<a class="tap" href="?page={{ pager.previous_page_number }}">← Newer</a>{% else %}<span></span>{% endif %}<span class="muted">Page {{ pager.number }} of {{ pager.paginator.num_pages }}</span>{% if pager.has_next %}<a class="tap" href="?page={{ pager.next_page_number }}">Older →</a>{% else %}<span></span>{% endif %}</div>{% endif %}
+</section>
+{% if done %}
+<section class="card"><h2>Done lately</h2>
+    {% for row in done %}<div class="line"><b>{{ row.name }}</b><span class="chip {{ row.chip.css }}">{{ row.chip.word }}</span><span class="num">{{ row.total }}</span><span class="grow muted">{{ row.where }}</span><form method="post" style="margin:0">{% csrf_token %}<input type="hidden" name="invoice" value="{{ row.public_id }}"><button class="quiet" type="submit" name="op" value="undo">Undo</button></form></div>{% endfor %}
+</section>
+{% endif %}
+{% endblock %}

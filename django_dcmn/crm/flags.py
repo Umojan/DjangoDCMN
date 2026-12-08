@@ -53,6 +53,19 @@ def action_keys_raw() -> str:
     return str(read('CRM_ACTION_KEYS', '') or '')
 
 
+def gmail_enabled() -> bool:
+    """Text: only 1|true|yes|on mean on (as billing.flags), so a typo can not stop Django or Celery at import."""
+    return str(read('CRM_GMAIL_ENABLED', '') or '').strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def gmail_oauth_client_id() -> str:
+    return str(read('CRM_GMAIL_OAUTH_CLIENT_ID', '') or '').strip()
+
+
+def gmail_allowed_emails() -> frozenset[str]:
+    return frozenset(email.strip().casefold() for email in read('CRM_GMAIL_ALLOWED_EMAILS', []))
+
+
 def create_limit_per_source_hour() -> int:
     return int(read('CRM_CREATE_LIMIT_PER_SOURCE_HOUR', 10))
 
@@ -141,7 +154,12 @@ def schema_log_dir() -> str:
 
 def zoho_background_enabled() -> bool:
     """Schema refresh, registry validation and token pre-warm run only while a feature is on (S0 gate)."""
-    return engine_mode() != 'off' or bool(read('QUOTE_V3_ENABLED', False))
+    return engine_mode() != 'off' or bool(read('QUOTE_V3_ENABLED', False)) or _invoices_enabled()
+
+
+def _invoices_enabled() -> bool:
+    """The words of `billing.flags.enabled`, which cannot be imported here (it imports this module)."""
+    return str(read('INVOICES_ENABLED', '') or '').strip().lower() in ('1', 'true', 'yes', 'on')
 
 
 # --- Ops and e2e --------------------------------------------------------------------------------

@@ -64,7 +64,8 @@ ALLOWED_ORDERS_IMPORTS = {
                                     'extract_attribution_from_request', 'ATTRIBUTION_FIELD_MAP'},
     'orders.utils': {'generate_tid'},
     'orders.tasks': {'send_tracking_email_task'},
-    'orders.models': {'Track', 'ZohoSyncJob', 'PhoneCallLead', 'QuoteRequest'},
+    # FbiApostilleOrder, MarriageOrder: `.is_paid` of a website order (billing DESIGN §5.7, read only).
+    'orders.models': {'Track', 'ZohoSyncJob', 'PhoneCallLead', 'QuoteRequest', 'FbiApostilleOrder', 'MarriageOrder'},
     # DESIGN §10.2: crm/translation_capture.py subclasses the legacy create views (the response is never changed).
     'orders.views.orders': {'CreateFbiOrderView', 'CreateApostilleOrderView', 'CreateEmbassyOrderView',
                             'CreateMarriageOrderView', 'CreateFingerprintingView', 'CreatePreCheckView'},
@@ -72,7 +73,12 @@ ALLOWED_ORDERS_IMPORTS = {
 
 
 # Invariant 4: the only modules of the new code that make HTTP calls, and what they may call.
-HTTP_MODULES = {'crm/zoho.py': 'Zoho CRM (every Zoho call)', 'quotes/antispam.py': 'Cloudflare Turnstile siteverify'}
+HTTP_MODULES = {
+    'crm/zoho.py': 'Zoho CRM (every Zoho call)',
+    'quotes/antispam.py': 'Cloudflare Turnstile siteverify',
+    'crm/gmail_auth.py': 'Google OAuth public signing certificates',
+    'billing/square/transport.py': 'Square (every Square call)',
+}
 HTTP_LIBRARIES = ('requests', 'urllib.request', 'http.client', 'httpx', 'urllib3', 'aiohttp')
 FROZEN_APPS = ('orders', 'reviews')   # invariant 2 (and plan §0 rule 1 for reviews/)
 DEFAULT_BRANCHES = ('main', 'origin/main', 'master', 'origin/master')
@@ -87,7 +93,7 @@ def git(*args: str) -> str | None:
 
 
 def source_files(*, tests: bool) -> list[Path]:
-    files = [path for app in ('crm', 'quotes') for path in sorted((APP_ROOT / app).rglob('*.py'))
+    files = [path for app in ('crm', 'quotes', 'billing') for path in sorted((APP_ROOT / app).rglob('*.py'))
              if '/migrations/' not in str(path)]
     return [path for path in files if tests or '/tests/' not in str(path)]
 
@@ -312,7 +318,8 @@ class InvariantTests(EndToEnd):
                          'DESIGN §2 invariant 2: orders/ and reviews/ must not change')
 
     def test_every_http_call_goes_through_crm_zoho(self):
-        """Invariant 4: only crm/zoho.py talks to Zoho; the only other HTTP call is the Turnstile siteverify."""
+        """Invariant 4: only crm/zoho.py talks to Zoho. Other HTTP calls go to Turnstile, Google certs
+        or Square."""
         users = {}
         for path in source_files(tests=False):
             if path == APP_ROOT / 'crm' / 'testing.py':   # the test base that patches requests.Session.request

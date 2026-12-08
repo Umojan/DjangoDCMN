@@ -1,0 +1,12 @@
+{
+  "merchant_id": "MLEXAMPLE",
+  "type": "invoice.deleted",
+  "event_id": "5c5e1f2c-0000-4000-8000-000000000001",
+  "created_at": "2026-12-04T15:04:05.678Z",
+  "data": {
+    "type": "invoice",
+    "id": "inv:0-EXAMPLE1",
+    "deleted": true
+  },
+  "location_id": "LEXAMPLE1"
+}

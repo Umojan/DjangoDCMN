@@ -1,0 +1,82 @@
+{% extends "billing/panel/base.html" %}
+{% block title %}Review{% endblock %}
+{% block panel %}
+<style>
+    .send { display: grid; gap: 14px; } .fine { font-size: 14px; color: var(--muted); margin: 0; text-align: center; line-height: 1.5; } .fine b { color: var(--ink); }
+    .top { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; } .top button { margin: -8px -10px 0 0; }
+</style>
+{% if checking %}<div class="msg" role="status" id="checking"><span class="spin"></span>{{ checking_text }}</div>{% endif %}
+{% if scan.state == "failed" or scan.state == "not_configured" %}<div class="msg {% if scan.state == "failed" %}error{% else %}warn{% endif %}" role="alert"><p>{{ scan.text }}</p>{% if scan.state == "failed" %}<p><a href="{{ review_url }}&amp;again=1">Try again</a></p>{% endif %}</div>{% endif %}
+{% for change in zoho_changes %}<div class="msg warn" role="status"><p><b>{{ change.text }}</b> {% if change.value %}This invoice has another {{ change.field }}. Press Change to use the new one.{% else %}This invoice still has one.{% endif %}</p></div>{% endfor %}
+<div class="msg error" id="offline" role="alert" hidden>{{ offline }}</div>
+<form method="post" action="{{ page_url }}" id="back">{% csrf_token %}<input type="hidden" name="op" value="edit"></form>
+
+<section class="card">
+    <div class="top"><h2>{{ draft.title }}</h2><button class="quiet" form="back" type="submit">Change</button></div>
+    <dl class="kv">
+        <dt>Client</dt><dd>{{ draft.recipient_name|default:"No name" }}<small>{{ draft.recipient_email|default:"no email" }} · {{ phone|default:"no phone" }}</small>{% if draft.recipient_phone and not draft.phone_hash %}<small style="color:#92400e">{{ msg.PHONE_NOT_SENT }}</small>{% endif %}</dd>
+        <dt>{{ words.bill }}</dt><dd><a href="{{ source.url }}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">{{ source.title|default:"Zoho record" }}&nbsp;↗</a></dd>
+        {% if office %}<dt>Office</dt><dd>{{ office }}</dd>{% endif %}
+        <dt>Square customer</dt><dd>{% if profile %}{{ prints }}<small>Square will print this name and email · {{ profile_id }}</small>{% else %}{{ profile_id }}{% endif %}</dd>
+        {% for row, decision in decisions %}<dt>{{ row.name }}, {{ row.total }}</dt><dd>{% if decision == "same" %}{{ words.same }}{% else %}{{ words.not }}{% endif %}</dd>{% endfor %}
+        {% if extra_reason %}<dt>Extra charge</dt><dd>{{ extra_reason }}</dd>{% endif %}
+    </dl>
+</section>
+
+{% if same_total %}
+<div class="msg warn" role="status">{% for row in same_total %}<p><b>Same total as this invoice:</b> {{ row.name }}{% if row.title %}, {{ row.title }}{% endif %}, {{ row.total }}, {{ row.chip.word }}{% if row.date %}, {{ row.date }}{% endif %}</p>{% endfor %}</div>
+{% endif %}
+
+<section class="card">
+    <table class="bill">
+        <thead><tr><th scope="col">Item</th><th scope="col" class="num">Qty</th><th scope="col" class="num unit">Unit price</th><th scope="col" class="num">Amount</th></tr></thead>
+        <tbody>{% for line in lines %}<tr><td><b>{{ line.name }}</b>{% if line.note %}<small>{{ line.note }}</small>{% endif %}{% if line.typed_by %}<small>Typed by {{ line.typed_by }}</small>{% endif %}</td><td class="num">{{ line.quantity }}</td><td class="num unit">{{ line.unit }}</td><td class="num">{{ line.gross }}</td></tr>{% endfor %}</tbody>
+    </table>
+    <dl class="sums num">
+        {% if amounts.has_discount %}<div><dt>Subtotal</dt><dd>{{ amounts.subtotal }}</dd></div>
+        <div><dt>{{ amounts.discount_name }}{% if draft.discount_note %} ({{ draft.discount_note }}){% endif %}</dt><dd>−{{ amounts.discount }}</dd></div>{% endif %}
+        <div class="total"><dt>Total</dt><dd>{{ amounts.total }}</dd></div>
+    </dl>
+    <div class="plan">{% for part in schedule %}<div><span>{{ part.label }}</span><b class="num">{{ part.amount }}</b><span>due {{ part.due }}</span></div>{% endfor %}</div>
+</section>
+
+<form method="post" action="{{ page_url }}" id="send" class="card send">
+    {% csrf_token %}
+    <input type="hidden" name="op" value="send"><input type="hidden" name="draft" value="{{ draft.public_id }}"><input type="hidden" name="rev" value="{{ draft.revision }}"><input type="hidden" name="nonce" value="{{ nonce }}"><input type="hidden" name="zoho" value="{{ zoho_now }}">
+    <h2 id="how" style="margin:0">How the client gets it</h2>
+    <div class="choices" role="radiogroup" aria-labelledby="how">
+        <label class="choice"><input type="radio" name="delivery" value="email"{% if email_blocked %} disabled{% elif delivery == "email" %} checked{% endif %}><span><b>Square emails the invoice</b><small>{% if email_blocked %}{{ email_blocked }}{% else %}to {{ draft.recipient_email }}{% endif %}</small></span></label>
+        <label class="choice"><input type="radio" name="delivery" value="link"{% if delivery == "link" %} checked{% endif %}><span><b>Create it and give me the link</b><small>You paste it into your own email</small></span></label>
+    </div>
+    <p class="fine">{% if dry_run %}{{ dry_run_note }}{% else %}<span data-for="email"{% if delivery != "email" %} hidden{% endif %}>{{ warn_email }}</span><span data-for="link"{% if delivery != "link" %} hidden{% endif %}>{{ warn_link }}</span> {{ cancel_note }}{% endif %}</p>
+    <button type="submit" class="primary big" id="go"{% if not ready or paused %} disabled{% endif %}>{% if dry_run %}Run the dry run (nothing is sent){% else %}<span data-for="email"{% if delivery != "email" %} hidden{% endif %}>{{ email_button }}</span><span data-for="link"{% if delivery != "link" %} hidden{% endif %}>{{ link_button }}</span>{% endif %}</button>
+</form>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+    var form = document.getElementById('send'), go = document.getElementById('go'), sent = false, lost = false, can = !go.disabled;
+    form.addEventListener('change', function () {
+        var picked = form.querySelector('[name=delivery]:checked');
+        Array.prototype.forEach.call(document.querySelectorAll('[data-for]'), function (part) { part.hidden = !picked || part.getAttribute('data-for') !== picked.value; });
+    });
+    form.addEventListener('submit', function (event) {
+        if (!navigator.onLine) { event.preventDefault(); lost = true; document.getElementById('offline').hidden = false; document.getElementById('offline').scrollIntoView({block: 'center'}); return; }
+        if (sent) { event.preventDefault(); return; }
+        sent = true; setTimeout(function () { go.disabled = true; }, 0);
+    });
+    window.addEventListener('online', function () { if (lost) { location.reload(); } });
+    window.addEventListener('pageshow', function (event) { if (event.persisted) { location.reload(); } else { sent = false; go.disabled = !can; } });
+    {% if checking %}
+    var started = Date.now(), url = "{{ poll_url|escapejs }}";
+    (function poll() {
+        fetch(url, {credentials: 'same-origin'}).then(function (answer) {
+            var word = answer.headers.get('X-Scan-State');
+            if (answer.ok && word && word !== 'running') { location.replace("{{ review_url|escapejs }}"); return; }
+            if (Date.now() - started < 30000) { setTimeout(poll, 1000); } else { document.getElementById('checking').textContent = "{{ msg.STILL_LOOKING|escapejs }}"; }
+        }).catch(function () { setTimeout(poll, 2000); });
+    })();
+    {% endif %}
+})();
+</script>
+{% endblock %}

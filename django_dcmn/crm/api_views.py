@@ -35,6 +35,7 @@ from quotes.render import ET
 from . import engine, flags, limits, messages, sources, zoho
 from .alerts import alert_ops, check_beat, fast_sends
 from .auth import ActionKeyAuthentication, CallerKeyThrottle, CallerScope
+from .gmail_auth import GmailIdentity, GmailIdentityThrottle, GoogleIdentityAuthentication
 from .models import EngineRequest
 from .panel.tokens import ACTION as PANEL_ACTION, TOKEN_MAX_AGE_S, make_panel_url
 from .redact import redact_result
@@ -493,7 +494,19 @@ class PanelLinkView(EngineAPIView):
     """POST panel-links/: a single-use 900 s link to the "Add service…" panel (action `add_service` only)."""
 
     http_method_names = ['post']
+    authentication_classes = [ActionKeyAuthentication, GoogleIdentityAuthentication]
+    throttle_classes = [*EngineAPIView.throttle_classes, GmailIdentityThrottle]
     allowed_callers = {'POST': frozenset({'zoho', 'gmail'})}
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if self.caller(request) == 'gmail' and not isinstance(request.user, GmailIdentity):
+            self.permission_denied(request)
+
+    def actor(self, request, data: dict) -> dict:
+        if isinstance(request.user, GmailIdentity):
+            return {'kind': 'gmail_user', 'email': request.user.email, 'gmail_actor_id': request.user.actor_id}
+        return super().actor(request, data)
 
     def post(self, request, format=None):
         started = time.monotonic()

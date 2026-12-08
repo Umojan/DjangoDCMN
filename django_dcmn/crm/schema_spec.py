@@ -37,7 +37,8 @@ SERVICES = tuple(SERVICE_VALUES.values())
 class FieldSpec:
     api_name: str
     label: str
-    data_type: str        # text|textarea|picklist|multiselectpicklist|integer|boolean|website|lookup|subform
+    data_type: str        # text|textarea|picklist|multiselectpicklist|integer|boolean|website|lookup|subform|
+    #                       currency|date
     length: int | None = None
     values: tuple[str, ...] = ()              # picklist display values, in order
     lookup_module: str | None = None
@@ -62,6 +63,10 @@ class FieldSpec:
             payload['length'] = self.length
         if self.data_type == 'textarea':
             payload['textarea'] = {'type': 'small'}
+        if self.data_type == 'currency':   # the shape of the live currency fields (billing DESIGN N2)
+            payload['length'] = self.length or 16
+            payload['decimal_place'] = 2
+            payload['currency'] = {'rounding_option': 'normal', 'precision': 2}
         if self.values:
             actual = self.actual_values or self.values
             payload['pick_list_values'] = [
@@ -84,6 +89,10 @@ def _text(api_name: str, length: int, **extra) -> FieldSpec:
 
 def _picklist(api_name: str, values: tuple[str, ...], **extra) -> FieldSpec:
     return FieldSpec(api_name, api_name.replace('_', ' '), 'picklist', values=values, **extra)
+
+
+def _currency(api_name: str, **extra) -> FieldSpec:
+    return FieldSpec(api_name, api_name.replace('_', ' '), 'currency', length=16, **extra)
 
 
 def _quote_request(title: str) -> FieldSpec:
@@ -142,6 +151,22 @@ TRANSLATION_REQUIRED = _picklist('Translation_Required', ('Yes -Translate', 'No 
                                  actual_values=('Yes', 'No'))
 TRANSLATION_LANGUAGES = [_text('Translation_Source_Language', 60), _text('Translation_Target_Language', 60)]
 
+# --- Square invoices (billing DESIGN §5.2) --------------------------------------------------------
+
+SQUARE_STATUSES = ('Unpaid', 'Deposit Paid', 'Partially Paid', 'Paid in Full', 'Partially Refunded', 'Refunded',
+                   'Canceled', 'Failed')
+SQUARE_FIELDS: tuple[FieldSpec, ...] = (
+    _picklist('Square_Invoice_Status', SQUARE_STATUSES, tooltip=DCMN_TOOLTIP),
+    FieldSpec('Square_Invoice_Link', 'Square Invoice Link', 'website', tooltip=DCMN_TOOLTIP),
+    _text('Square_Invoice_Number', 40, tooltip=DCMN_TOOLTIP),
+    _currency('Square_Invoiced_Total', tooltip=DCMN_TOOLTIP),
+    _currency('Square_Amount_Paid', tooltip=DCMN_TOOLTIP),     # the canary of billing DESIGN §5.3
+    _currency('Square_Balance_Due', tooltip=DCMN_TOOLTIP),
+    FieldSpec('Square_Next_Due', 'Square Next Due', 'date', tooltip=DCMN_TOOLTIP),
+    FieldSpec('Square_Invoices', 'Square Invoices', 'textarea', length=2000, tooltip=DCMN_TOOLTIP),
+)
+SQUARE_CONTACT_FIELDS = (*SQUARE_FIELDS, _text('Square_Customer_ID', 60, tooltip=DCMN_TOOLTIP))
+
 # --- Target modules (§6.2), GAQL first: the apply order of ZOHO-SETUP Z3.2 ------------------------
 
 SPEC: dict[str, list[FieldSpec]] = {
@@ -181,6 +206,9 @@ SPEC: dict[str, list[FieldSpec]] = {
         *TRANSLATION_LANGUAGES,
     ],
 }
+for _specs in SPEC.values():
+    _specs.extend(SQUARE_FIELDS)
+SPEC['Contacts'] = list(SQUARE_CONTACT_FIELDS)
 
 # Options added by hand to an existing picklist (C11: Django never edits an existing picklist).
 MANUAL_OPTIONS: dict[tuple[str, str], tuple[str, ...]] = {(GAQL, 'GET_A_QUOTE_LEADS'): ('Web Quote Request',)}

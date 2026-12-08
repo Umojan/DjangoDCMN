@@ -1,0 +1,19 @@
+{% extends "billing/panel/base.html" %}
+{% block panel %}
+<div class="card" style="text-align:center; max-width:480px; box-sizing:border-box; padding:44px 28px 40px; margin:8vh auto 0">
+    <svg width="48" height="48" viewBox="0 0 48 48" fill="none" aria-hidden="true" style="margin-bottom:14px">
+        <circle cx="24" cy="24" r="23" fill="{% if login_url %}#eaf1fc{% else %}#fff7e6{% endif %}"/>
+        {% if login_url %}<path d="M17 22v-4a7 7 0 0 1 14 0v4m-16 0h18v12H15z" stroke="#003e9c" stroke-width="2" stroke-linejoin="round"/>
+        {% else %}<path d="M24 14v13m0 5v.5" stroke="#b45309" stroke-width="3" stroke-linecap="round"/>{% endif %}
+    </svg>
+    <p role="alert" data-code="{{ code }}" style="font-size:17px; font-weight:600; color:#0f1f3d; max-width:440px; margin:0 auto 22px">{{ message }}</p>
+    {% if login_url and signed_in %}
+    <form method="post" action="{% url 'admin:logout' %}">{% csrf_token %}<input type="hidden" name="next" value="{{ login_url }}"><button class="primary" type="submit">Sign in again</button></form>
+    {% elif login_url %}
+    <a class="button primary" href="{{ login_url }}">Sign in</a>
+    {% endif %}
+    {% if invoices %}<p class="muted">These unpaid invoices can still be opened and canceled:</p>{% for name, url in invoices %}<p><a class="tap" href="{{ url }}">{{ name }}</a></p>{% endfor %}{% endif %}
+    {% if result %}<a class="button primary" href="{{ result }}">Open the result</a>{% endif %}
+    {% if back %}<a class="button" href="{{ back }}">{{ back_text }}</a>{% endif %}
+</div>
+{% endblock %}

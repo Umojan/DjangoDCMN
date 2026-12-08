@@ -1,0 +1,22 @@
+{
+  "timeZone": "America/New_York",
+  "runtimeVersion": "V8",
+  "exceptionLogging": "STACKDRIVER",
+  "oauthScopes": [
+    "openid",
+    "https://www.googleapis.com/auth/userinfo.email",
+    "https://www.googleapis.com/auth/gmail.addons.execute",
+    "https://www.googleapis.com/auth/gmail.addons.current.message.metadata",
+    "https://www.googleapis.com/auth/script.external_request"
+  ],
+  "urlFetchWhitelist": ["https://api.dcmobilenotary.net/api/crm/v1/", "https://api.dcmobilenotary.net/api/billing/v1/"],
+  "addOns": {
+    "common": {
+      "name": "DC Mobile Notary",
+      "logoUrl": "https://cdn.prod.website-files.com/6432b1408e9cf5532f6bc77b/6433b649d57930296844cac0_dcmobilenotarylogo.png",
+      "homepageTrigger": {"runFunction": "onHomepage"},
+      "openLinkUrlPrefixes": ["https://crm.zoho.com/crm/", "https://api.dcmobilenotary.net/crm/panel/", "https://api.dcmobilenotary.net/billing/panel/"]
+    },
+    "gmail": {"contextualTriggers": [{"unconditional": {}, "onTriggerFunction": "onGmailMessage"}]}
+  }
+}

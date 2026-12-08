@@ -2,7 +2,7 @@
 
 A minted link carries `TimestampSigner(salt="crm.panel").sign_object({m, r, a, act, jti})`: valid 900 s and
 single-use (`cache.add("crm:panel:jti:{jti}", 1, 900)`). `act` is always `add_service`. The token is part of a
-URL, so it carries ids only: `a` is the Zoho user id, never the login email (URLs reach access logs).
+URL, so the actor is identified by a Zoho user ID or a salted Gmail actor ID. No login email is included.
 
 Opening the panel moves `{m, r, a, sid, initials}` into the separate cookie `crm_panel`, signed with
 `django.core.signing` (salt `crm.panel.cookie`, 1800 s) and set with path `/crm/panel/`, HttpOnly, Secure and
@@ -41,7 +41,10 @@ class TokenReused(BadSignature):
 
 
 def _actor_ids(actor: dict) -> dict:
-    return {'zoho_user_id': str((actor or {}).get('zoho_user_id') or '')[:32]}
+    actor = actor or {}
+    if actor.get('kind') == 'gmail_user' and actor.get('gmail_actor_id'):
+        return {'gmail_actor_id': actor['gmail_actor_id']}
+    return {'zoho_user_id': str(actor.get('zoho_user_id') or '')[:32]}
 
 
 def make_panel_token(source: dict, actor: dict) -> str:

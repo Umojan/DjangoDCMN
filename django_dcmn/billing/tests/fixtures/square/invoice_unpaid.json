@@ -1,0 +1,91 @@
+{
+  "invoice": {
+    "id": "inv:0-EXAMPLE1",
+    "version": 1,
+    "location_id": "LEXAMPLE1",
+    "order_id": "ORDEXAMPLE1",
+    "primary_recipient": {
+      "customer_id": "CUSTEXAMPLE1",
+      "given_name": "Jane",
+      "family_name": "Doe",
+      "email_address": "jane@example.com",
+      "phone_number": "+12025550100",
+      "company_name": "Example LLC"
+    },
+    "payment_requests": [
+      {
+        "uid": "req1",
+        "request_type": "DEPOSIT",
+        "due_date": "2026-12-07",
+        "fixed_amount_requested_money": {
+          "amount": 11250,
+          "currency": "USD"
+        },
+        "percentage_requested": "50",
+        "tipping_enabled": false,
+        "computed_amount_money": {
+          "amount": 11250,
+          "currency": "USD"
+        },
+        "total_completed_amount_money": {
+          "amount": 0,
+          "currency": "USD"
+        },
+        "automatic_payment_source": "NONE",
+        "reminders": [
+          {
+            "uid": "rem1",
+            "relative_scheduled_days": -1,
+            "message": "Text",
+            "status": "PENDING"
+          }
+        ]
+      },
+      {
+        "uid": "req2",
+        "request_type": "BALANCE",
+        "due_date": "2026-12-18",
+        "tipping_enabled": false,
+        "computed_amount_money": {
+          "amount": 11250,
+          "currency": "USD"
+        },
+        "total_completed_amount_money": {
+          "amount": 0,
+          "currency": "USD"
+        },
+        "automatic_payment_source": "NONE"
+      }
+    ],
+    "delivery_method": "EMAIL",
+    "invoice_number": "000042",
+    "title": "Apostille Service",
+    "description": "Text",
+    "scheduled_at": "2026-12-04T15:04:05.678Z",
+    "status": "UNPAID",
+    "timezone": "America/New_York",
+    "created_at": "2026-12-04T15:04:05.678Z",
+    "updated_at": "2026-12-04T15:04:05.678Z",
+    "accepted_payment_methods": {
+      "card": true,
+      "square_gift_card": false,
+      "bank_account": false,
+      "buy_now_pay_later": false,
+      "cash_app_pay": false
+    },
+    "custom_fields": [
+      {
+        "label": "Text",
+        "value": "Text",
+        "placement": "ABOVE_LINE_ITEMS"
+      }
+    ],
+    "sale_or_service_date": "2026-12-04",
+    "store_payment_method_enabled": false,
+    "public_url": "https://squareup.com/pay-invoice/EXAMPLE",
+    "next_payment_amount_money": {
+      "amount": 11250,
+      "currency": "USD"
+    }
+  }
+}

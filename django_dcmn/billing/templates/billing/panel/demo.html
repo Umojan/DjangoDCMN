@@ -1,0 +1,19 @@
+{% extends "billing/panel/base.html" %}
+{% block title %}Demo{% endblock %}
+{% block panel %}
+<style>
+    .rec h2 { margin: 0; } .rec .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; } .rec form { margin: 0; } .rec .go { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 8px; }
+    @media (max-width: 560px) { .rec .top { flex-direction: column; gap: 8px; } .rec .go { flex-direction: row-reverse; } .zoho { grid-template-columns: 1fr; gap: 0; } .zoho dd { margin-bottom: 8px; } }
+    .zoho { display: grid; grid-template-columns: max-content 1fr; gap: 4px 18px; margin: 14px 0 0; padding: 14px 16px; background: var(--soft); border-radius: 12px; font-size: 14px; } .zoho dt { color: var(--muted); } .zoho dd { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+</style>
+<div style="margin:4px 4px 18px"><h1>Demo</h1><p class="muted" style="margin:6px 0 0">Nothing here is real: no Zoho, no Square, no email. Each card is a Zoho record as it would look.</p></div>
+{% for row in rows %}
+<section class="card rec">
+    <div class="top"><div><h2>{{ row.title }}</h2><p class="muted" style="margin:2px 0 0">{{ row.module }}</p></div><div class="go"><form method="post">{% csrf_token %}<input type="hidden" name="record" value="{{ row.record }}"><button class="quiet" type="submit" name="op" value="manual">Make a hand-made invoice</button></form><a class="button" href="{% url 'billing_panel' %}?module={{ row.module_name }}&amp;id={{ row.id }}">Create Invoice</a></div></div>
+    {% for invoice in row.invoices %}
+    <div class="line" style="margin-top:8px"><b>{{ invoice.name }}</b><span class="num">{{ invoice.total }}</span><span class="chip {{ invoice.chip.css }}">{{ invoice.chip.word }}</span><span class="grow"></span>{% for op, word in invoice.buttons %}<form method="post" style="margin:0">{% csrf_token %}<input type="hidden" name="invoice" value="{{ invoice.public_id }}"><button type="submit" name="op" value="{{ op }}">{{ word }}</button></form>{% endfor %}</div>
+    {% endfor %}
+    {% if row.fields %}<dl class="zoho num">{% for name, value in row.fields %}<dt>{{ name }}</dt><dd>{{ value }}</dd>{% endfor %}{% if row.notes %}<dt>Notes</dt><dd>{% for note in row.notes %}{{ note }}<br>{% endfor %}</dd>{% endif %}</dl>{% endif %}
+</section>
+{% endfor %}
+{% endblock %}

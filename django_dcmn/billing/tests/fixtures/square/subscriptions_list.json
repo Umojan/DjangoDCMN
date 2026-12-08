@@ -1,0 +1,19 @@
+{
+  "subscriptions": [
+    {
+      "id": "wbhk_EXAMPLE",
+      "name": "DCMN invoices",
+      "enabled": true,
+      "event_types": [
+        "invoice.published",
+        "invoice.updated"
+      ],
+      "notification_url": "https://example.com/api/square/webhook/",
+      "api_version": "2026-11-18",
+      "signature_key": "SIGNATURE-KEY-EXAMPLE",
+      "created_at": "2026-12-04T15:04:05.678Z",
+      "updated_at": "2026-12-04T15:04:05.678Z"
+    }
+  ],
+  "cursor": ""
+}

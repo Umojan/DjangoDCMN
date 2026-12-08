@@ -1,0 +1,35 @@
+{% extends "billing/panel/base.html" %}
+{% block title %}Cancel {{ number }}{% endblock %}
+{% block panel %}
+<style>
+    .stats { display: flex; flex-wrap: wrap; gap: 4px 44px; margin: 18px 0 0; } .stats dt { font-size: 13.5px; color: var(--muted); } .stats dd { margin: 1px 0 0; font-size: 24px; font-weight: 700; letter-spacing: -.02em; line-height: 1.25; }
+    .end { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; } .end a { margin-left: auto; padding: 0 6px; }
+    @media (max-width: 560px) { .stats { gap: 4px 12px; justify-content: space-between; } .stats dd { font-size: 18.5px; } .end > * { width: 100%; } .end a { justify-content: center; } }
+</style>
+<form method="post" action="{{ page_url }}" class="card" id="cancel">
+    {% csrf_token %}
+    <input type="hidden" name="op" value="cancel"><input type="hidden" name="invoice" value="{{ invoice.public_id }}">
+    <input type="hidden" name="seen_version" value="{{ invoice.square_version|default_if_none:"" }}"><input type="hidden" name="seen_status" value="{{ invoice.square_status }}"><input type="hidden" name="seen_paid" value="{{ invoice.paid_gross_cents }}">
+    <h1>Cancel invoice {{ number }}?</h1>
+    <p class="muted" style="margin:8px 0 0"><span class="chip {{ chip.css }}" style="margin-right:6px">{{ chip.word }}</span> in Square now</p>
+    <dl class="stats num"><div><dt>Total</dt><dd>{{ amounts.total }}</dd></div><div><dt>Paid</dt><dd>{{ paid }}</dd></div><div><dt>Will not be collected</dt><dd>{{ balance }}</dd></div></dl>
+    {% if email_note or deposit_note or draft_note %}<div class="msg warn" style="margin-top:18px">{% if email_note %}<p>{{ email_note }}</p>{% endif %}{% if deposit_note %}<p>{{ deposit_note }}</p>{% endif %}{% if draft_note %}<p>{{ draft_note }}</p>{% endif %}</div>{% endif %}
+    <label class="field" style="display:block; margin:20px 0"><span>Reason</span><input type="text" id="reason" name="reason" maxlength="200" minlength="3" required value="{{ reason }}" placeholder="Why is it canceled?"></label>
+    <div class="end">
+        <button type="submit" class="danger primary">Cancel invoice</button>
+        {% if may_correct %}<button type="submit" class="danger" name="then" value="corrected">Cancel and make a corrected one</button>
+        {% endif %}        <a class="tap" href="{{ back }}">Keep the invoice</a>
+    </div>
+</form>
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById('cancel').addEventListener('submit', function (event) {
+    var form = this;
+    if (form.dataset.sent) { event.preventDefault(); return; }
+    form.dataset.sent = '1';
+    setTimeout(function () { Array.prototype.forEach.call(form.querySelectorAll('button'), function (button) { button.disabled = true; }); }, 0);
+});
+window.addEventListener('pageshow', function (event) { if (event.persisted) { location.reload(); } });
+</script>
+{% endblock %}

@@ -33,6 +33,10 @@ NEW_BEAT_TASKS = {
     'crm.tasks.beat_heartbeat',
     'crm.tasks.prewarm_zoho_token',
     'crm.tasks.purge_engine_pii',
+    'billing.tasks.tick',
+    'billing.tasks.reconcile_invoices',
+    'billing.tasks.nightly_sweep',
+    'billing.tasks.purge_billing_pii',
 }
 LEGACY_BEAT_TASKS = {'orders.tasks.reconcile_pending_zoho_syncs', 'reviews.tasks.send_review_reminders'}
 # Tasks queued by code, not by beat, with the arguments of a call.
@@ -43,6 +47,11 @@ QUEUED_TASKS = {
     'quotes.tasks.shadow_map_legacy_quote': (1,),
     'crm.tasks.run_service_link': (1,),
     'crm.tasks.writeback_source': ('qr:1',),
+    'billing.tasks.process_invoice': (1,),
+    'billing.tasks.cleanup_invoice': (1,),
+    'billing.tasks.scan_client': ('00000000-0000-4000-8000-000000000001',),
+    'billing.tasks.apply_square_event': (1,),
+    'billing.tasks.sync_account': (1,),
 }
 # DESIGN §13.1: the default of every flag in settings.py, whatever the environment sets.
 FLAG_DEFAULTS = {
@@ -88,6 +97,21 @@ FLAG_DEFAULTS = {
     'QUOTES_NOTIFY_EMAILS': [],
     'QUOTES_TEST_NOTIFY_EMAILS': [],
     'PII_HASH_SALT': '',
+    # billing DESIGN §8.1: read as text; billing/flags.py gives an empty one its safe default.
+    'INVOICES_ENABLED': '',
+    'INVOICES_MODE': '',
+    'INVOICES_TEST_ONLY': '',
+    'INVOICES_TEST_EMAILS': '',
+    'INVOICES_SOURCES_ALLOWED': '',
+    'INVOICES_ZOHO_WRITEBACK': '',
+    'INVOICES_GMAIL_ENABLED': '',
+    'INVOICES_EMIT_SIGNALS': '',
+    'INVOICES_NOTIFY_EMAILS': '',
+    'SQUARE_ENVIRONMENT': '',
+    'SQUARE_ACCESS_TOKEN': '',
+    'SQUARE_LOCATION_IDS': '',
+    'SQUARE_WEBHOOK_URL': '',
+    'SQUARE_WEBHOOK_SIGNATURE_KEY': '',
 }
 CASTS = {'bool': bool, 'int': int, 'json.loads': json.loads}
 FLAGS_OFF = {
@@ -98,6 +122,7 @@ FLAGS_OFF = {
     'CRM_ENGINE_MODE': 'off',
     'ENGINE_ORPHAN_SCAN': False,
     'TRANSLATION_CAPTURE_ENABLED': False,
+    'INVOICES_ENABLED': '',
 }
 
 

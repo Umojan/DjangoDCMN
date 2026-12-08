@@ -1,0 +1,315 @@
+{% extends "billing/panel/base.html" %}
+{% block panel %}
+<style>
+    .top { margin-bottom: 12px; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 16px; }
+    .top h2 { margin: 0; } .top button { margin: -8px -10px -8px 0; }
+    .resume { display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; margin: 0 4px 12px; } .resume p { margin: 0; } .resume button { margin-right: -10px; flex: none; }
+    .item { display: grid; grid-template-columns: minmax(0,1fr) 62px 118px 96px 40px; gap: 8px 10px; align-items: center; padding: 14px 0 6px; border-top: 1px solid var(--line); }
+    .item .lab, .cols span { font-size: 12px; font-weight: 600; color: var(--muted); } .item .lab { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .cols { display: grid; grid-template-columns: minmax(0,1fr) 62px 118px 96px 40px; gap: 10px; padding: 0 0 8px; } .cols .r { text-align: right; }
+    .item .what { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; } .item .sum { text-align: right; font-weight: 700; }
+    .item .memo { grid-column: 1 / 5; } .item .memo input { min-height: 40px; font-size: 14px; } .item .memo input:placeholder-shown:not(:focus):not(:hover) { border-color: transparent; background: none; padding-left: 0; }
+    .item .drop { padding: 0; width: 40px; color: var(--muted); } .item input[name=line_quantity] { text-align: center; padding: 8px 4px; }
+    .adders { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 10px; padding-top: 14px; border-top: 1px solid var(--line); }
+    .sub3 { margin: 26px 0 8px; }
+    .fees { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 14px 16px; align-items: start; } .fee { display: grid; gap: 8px; } .fee > span:first-child { font-size: 13px; font-weight: 600; color: #374151; margin-bottom: -3px; }
+    .bar { position: sticky; bottom: 0; z-index: 2; display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px 20px; align-items: center; background: #0f1f3d; color: #fff; border-radius: 14px; padding: 14px 16px 14px 22px; box-shadow: 0 10px 30px rgba(15,31,61,.28); margin-top: 18px; }
+    .bar .t { display: block; font-size: 22px; font-weight: 700; letter-spacing: -.01em; line-height: 1.2; } .bar .t small { font-size: 13px; font-weight: 500; color: #b9c6dd; letter-spacing: 0; margin-right: 8px; }
+    .bar .s { display: block; white-space: normal; font-size: 13.5px; color: #cbd6e8; line-height: 1.45; } .bar .why { grid-column: 1 / -1; font-size: 13.5px; color: #ffd98a; }
+    .bar button { min-height: 48px; min-width: 132px; font-size: 16px; background: #fff; border-color: #fff; color: #003e9c; }
+    .orders { border: 1px solid #cfd8e5; border-radius: 12px; overflow: hidden; } .orders a { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 48px; padding: 7px 16px; box-sizing: border-box; color: inherit; text-decoration: none; } .orders a + a { border-top: 1px solid var(--line); } .orders a:hover { background: #f3f7fe; } .orders a::after { content: "→"; color: var(--blue); font-weight: 700; } .orders small { color: var(--muted); font-size: 13.5px; margin-left: 10px; }
+    .back-in { scroll-margin-top: 16px; } :target { scroll-margin-top: 16px; }
+    @media (max-width: 560px) {
+        .cols { display: none; } .item { grid-template-columns: 62px minmax(0,1fr) auto 40px; } .item .name { grid-column: 1 / 4; grid-row: 1; } .item .drop { grid-column: 4; grid-row: 1; }
+        .item .sum { grid-column: 3 / 5; text-align: right; } .item .memo { grid-column: 1 / -1; } .item .lab { position: static; width: auto; height: auto; clip-path: none; display: block; margin-bottom: 3px; }
+        .orders small { display: block; margin: 0; } .adders { grid-template-columns: 1fr; } .fees { grid-template-columns: 1fr; gap: 10px; } .fee { grid-template-columns: minmax(0,1fr) 140px; align-items: center; } .fee > span:first-child { font-size: 14.5px; margin: 0; } .fee > label { grid-column: 1 / -1; }
+        .bar { margin: 14px -2px 0; padding: 12px 12px 12px 16px; border-radius: 12px; } .bar button { min-width: 104px; } .bar .t { font-size: 20px; } .bar .t small { display: block; }
+    }
+</style>
+{% if returned %}<div class="msg error" role="alert">{{ returned }} Check the invoice and send it again.</div>{% endif %}
+{% if notice %}<div class="msg ok" role="status">{{ notice }}</div>{% endif %}
+{% if problems %}
+<div class="msg error" id="error" role="alert" tabindex="-1">
+    <b>{% if problems|length == 1 %}One thing to fix{% else %}{{ problems|length }} things to fix{% endif %}</b>
+    <ul>{% for problem in problems %}<li><a href="#{{ problem.place }}" data-place="{{ problem.place }}">{{ problem.text }}</a></li>{% endfor %}</ul>
+</div>
+{% endif %}
+{% for text in other_drafts %}<div class="msg warn" role="status">{{ text }}</div>{% endfor %}
+<div class="msg error" id="offline" role="alert" hidden>{{ offline }}</div>
+
+<form method="get" id="paste">
+    <input type="hidden" name="module" value="{{ source.module }}"><input type="hidden" name="id" value="{{ source.record_id }}">{% if state.origin %}<input type="hidden" name="from" value="{{ state.origin }}">{% endif %}
+</form>
+<form method="post" action="{{ page_url }}" id="form" novalidate>
+    {% csrf_token %}
+    <input type="hidden" name="draft" value="{{ draft.public_id|default:"" }}">
+    <input type="hidden" name="rev" value="{{ draft.revision|default:0 }}">
+    <input type="hidden" name="scan" value="{{ scan_id }}"><input type="hidden" name="zoho" value="{{ zoho_seen }}">
+    <button type="submit" name="op" value="review" class="sr" tabindex="-1" aria-hidden="true">Review</button>
+
+    {% if draft %}<div class="resume"><p>{{ started }}</p><button class="quiet" type="submit" name="op" value="start_over" formnovalidate>Start over</button></div>{% endif %}
+
+    <section class="card" id="existing" aria-live="polite">
+        <div class="top"><h2>Existing invoices</h2></div>
+        {% include "billing/panel/_scan.html" with part="existing" %}
+    </section>
+
+    <section class="card">
+        <div class="top"><h2>Who pays</h2>{% if quote %}<a class="tap" style="min-height:0; font-size:14px" href="{{ quote.url }}" target="_blank" rel="noopener noreferrer">From quote {{ quote.ref }}&nbsp;↗</a>{% endif %}</div>
+        {% if is_contact %}
+        <div id="orders" data-url="{{ orders_url }}" style="margin:6px 0 20px"><div class="wait" role="status"><span class="spin"></span><span>Looking for orders of this client…</span></div></div>
+        <div style="display:grid; grid-template-columns:minmax(0,1fr) auto; gap:10px; margin:-6px 0 22px">
+            <label class="field"><span class="sr">Paste a Zoho record link</span><input type="text" id="link" name="link" form="paste" placeholder="Paste a Zoho record link"{% if error.place == "link" %} aria-invalid="true"{% endif %}></label>
+            <button type="submit" form="paste">Open</button>
+        </div>
+        {% endif %}
+        <div class="fields">
+            <label class="field wide"><span>Name</span><input type="text" id="name" name="name" maxlength="300" autocomplete="off" value="{{ values.name }}"></label>
+            <label class="field"><span>Email</span><input type="text" inputmode="email" id="email" name="email" maxlength="254" autocomplete="off" value="{{ values.email }}"{% if "email" in bad %} aria-invalid="true"{% endif %}></label>
+            <label class="field"><span>Phone</span><input type="text" inputmode="tel" id="phone" name="phone" maxlength="40" autocomplete="off" value="{{ values.phone }}"></label>
+            {% for change in zoho_changes %}<p class="hint amber wide" style="margin-top:-6px">{{ change.text }}{% if change.value %} <button type="button" class="quiet" data-use="{{ change.field }}" data-value="{{ change.value }}">Use it</button>{% endif %}</p>{% endfor %}
+            {% if bad_phone %}<p class="hint amber wide" style="margin-top:-6px">{{ msg.PHONE_NOT_SENT }}</p>{% endif %}
+            {% if offices %}<label class="field wide"><span>Office</span><select id="location" name="location">{% for id, name in offices %}<option value="{{ id }}"{% if id == values.location %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>{% else %}<input type="hidden" name="location" value="{{ values.location }}">{% endif %}
+        </div>
+        <p class="hint">For this invoice only. The Zoho record does not change.</p>
+        <div style="border-top:1px solid var(--line); margin-top:18px; padding-top:16px">
+            <div class="top"><h2>Square customer</h2><button class="quiet" type="submit" name="op" value="rescan" formnovalidate id="again">Look again</button></div>
+            <p class="hint amber" id="moved" style="margin:0 0 10px" hidden>The email or phone changed. Press Look again.</p>
+            {% include "billing/panel/_scan.html" with part="customer" %}
+        </div>
+    </section>
+
+    <section class="card">
+        <h2 style="margin-bottom:12px">Items</h2>
+        <label class="field" style="display:block; margin-bottom:18px"><span>Invoice title</span><select id="title" name="title"{% if "title" in bad %} aria-invalid="true"{% endif %}><option value="">Choose a title</option>{% for title in titles %}<option{% if title == values.title %} selected{% endif %}>{{ title }}</option>{% endfor %}</select></label>
+        <div class="cols" id="cols" aria-hidden="true"><span>Item</span><span style="text-align:center">Qty</span><span>Unit price</span><span class="r">Total</span><span></span></div>
+        <div id="items">
+            {% for place, row in item_rows %}<div id="{{ place }}" class="back-in">{% include "billing/panel/_item.html" %}</div>{% endfor %}
+        </div>
+        <p class="{% if "items" in bad %}hint bad{% else %}muted{% endif %}" id="empty" style="padding:4px 0 14px; margin:0" hidden>Add at least one item.</p>
+        <div class="adders">
+            {% if groups %}<label class="cell"><span class="sr">Add from price list</span><select id="add-price"><option value="">Add from price list</option>{% for label, options in groups %}<optgroup label="{{ label }}">{% for code, name, effect in options %}<option value="{{ code }}">{{ name }}, {{ effect }}</option>{% endfor %}</optgroup>{% endfor %}</select></label>{% else %}<p class="hint" style="margin:0; align-self:center">{{ msg.NO_PRICES }}</p>{% endif %}
+            {% if other_allowed %}<button type="button" id="add-other">Add other charge</button>{% endif %}
+        </div>
+        <h3 class="sub3">Fees and shipping</h3>
+        <div class="fees">
+            {% for item in fees %}
+            <div class="fee back-in" id="fee-{{ item.kind }}" data-fee>
+                <span id="lab-{{ item.kind }}">{{ item.label }}</span>
+                {% if item.fixed %}
+                <span class="cell money"><input type="text" readonly tabindex="-1" data-amount aria-label="{{ item.label }} amount, from the price list" value="" placeholder="0.00"></span>
+                <label class="cell"><span class="sr">{{ item.label }} of the price list</span><select name="{{ item.kind }}_item"><option value="">Not charged</option>{% for code, name, amount in item.fixed %}<option value="{{ code }}"{% if code == item.fee.item %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+                {% else %}
+                <span class="cell money"><input type="text" inputmode="decimal" name="{{ item.kind }}_amount" maxlength="13" value="{{ item.fee.amount }}" placeholder="0.00" data-amount aria-labelledby="lab-{{ item.kind }}"{% if item.place in bad %} aria-invalid="true"{% endif %}></span>
+                <label class="cell" data-label{% if not item.fee.amount and not item.fee.label %} hidden{% endif %}><span class="sr">{{ item.label }}, name on the invoice</span><input type="text" name="{{ item.kind }}_label" maxlength="255" value="{{ item.fee.label }}" placeholder="Label on invoice"></label>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+        {% if discounts %}
+        <h3 class="sub3">Discount</h3>
+        <div class="fields">
+            <label class="field wide"><span class="sr">Discount</span><select id="discount" name="discount"{% if "discount" in bad %} aria-invalid="true"{% endif %}><option value="">No discount</option>{% for code, effect, kind in discounts %}<option value="{{ code }}"{% if code == values.discount %} selected{% endif %}>{{ effect }}</option>{% endfor %}</select></label>
+            <label class="field" data-manual hidden><span>Amount off</span><span class="money"><input type="text" inputmode="decimal" name="discount_amount" maxlength="13" value="{{ values.discount_amount }}" placeholder="0.00"></span></label>
+            <label class="field" data-manual hidden><span>Reason</span><input type="text" id="discount_note" name="discount_note" maxlength="200" value="{{ values.discount_note }}"{% if "discount_note" in bad %} aria-invalid="true"{% endif %}></label>
+        </div>
+        <p class="hint">A discount lowers service items only. Fees, shipping and other charges stay whole.</p>
+        {% endif %}
+    </section>
+
+    <section class="card">
+        <h2 id="plan-label" style="margin-bottom:12px">Payment</h2>
+        <div class="choices" id="plan" role="radiogroup" aria-labelledby="plan-label">
+            <label class="choice"><input type="radio" name="plan" value="full"{% if values.plan == "full" %} checked{% endif %}{% if "plan" in bad %} aria-invalid="true"{% endif %}><span><b>Full payment</b><small data-full class="num">The whole amount at once</small></span></label>
+            <label class="choice"><input type="radio" name="plan" value="deposit"{% if values.plan == "deposit" %} checked{% endif %}{% if "plan" in bad %} aria-invalid="true"{% endif %}><span><b>50% deposit</b><small data-half>Half now, the rest later</small></span></label>
+        </div>
+        <div class="fields" data-plan="full deposit" style="margin-top:16px" hidden>
+            <label class="field" data-plan="full" hidden><span>Due date</span><input type="date" id="due_full" name="due_full" min="{{ today }}" max="{{ last_day }}" value="{{ values.due_full }}"{% if "due_full" in bad %} aria-invalid="true"{% endif %}></label>
+            <label class="field" data-plan="deposit" hidden><span>Deposit due</span><input type="date" id="due_deposit" name="due_deposit" min="{{ today }}" max="{{ last_day }}" value="{{ values.due_deposit }}"{% if "due_deposit" in bad %} aria-invalid="true"{% endif %}></label>
+            <label class="field" data-plan="deposit" hidden><span>Balance due</span><input type="date" id="due_balance" name="due_balance" min="{{ today }}" max="{{ last_day }}" value="{{ values.due_balance }}"{% if "due_balance" in bad %} aria-invalid="true"{% endif %}></label>
+        </div>
+    </section>
+
+    <div class="bar">
+        <div aria-live="polite"><span class="t num"><small>Total</small><span id="total">$0.00</span></span><span class="s num" id="split">Choose how the client pays</span></div>
+        <button type="submit" name="op" value="review" id="review">Review</button>
+        <span class="why" id="why" hidden></span>
+    </div>
+</form>
+<template id="item">{% with row=blank %}{% include "billing/panel/_item.html" %}{% endwith %}</template>
+{{ prices_json|json_script:"prices" }}
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+    var $ = function (selector, root) { return (root || document).querySelector(selector); };
+    var $$ = function (selector, root) { return Array.prototype.slice.call((root || document).querySelectorAll(selector)); };
+    var form = $('#form'), prices = JSON.parse($('#prices').textContent), review = $('#review'), busy = false;
+    var pollUrl = "{{ poll_url|escapejs }}", first = {email: $('#email').value, phone: $('#phone').value};
+
+    // --- Money: whole cents, the server computes it again and wins.
+    function cents(text) {
+        var match = /^\$?\s*(\d{1,9}|\d{1,3}(?:,\d{3}){1,2})(?:\.(\d{1,2}))?$/.exec((text || '').trim());
+        return match ? Number(match[1].replace(/,/g, '')) * 100 + Number(((match[2] || '') + '00').slice(0, 2)) : 0;
+    }
+    function dollars(value) { return '$' + Math.floor(value / 100).toLocaleString('en-US') + '.' + ('0' + value % 100).slice(-2); }
+    function halfEven(n, d) { var q = Math.floor(n / d), rest = n - q * d; return rest * 2 > d || (rest * 2 === d && q % 2) ? q + 1 : q; }
+    function day(text) { var p = text.split('-'); return p.length === 3 ? ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][p[1] - 1] + ' ' + Number(p[2]) + ', ' + p[0] : ''; }
+    function lines() {
+        var found = $$('[data-item]', $('#items')).map(function (row) {
+            var item = prices.items[$('[name=line_item]', row).value], quantity = $('[name=line_quantity]', row).value;
+            var unit = item ? item.cents : cents($('[name=line_unit]', row).value);
+            var gross = /^\d{1,2}$/.test(quantity) ? Number(quantity) * unit : 0;
+            $('[data-total]', row).textContent = dollars(gross);
+            return {gross: gross, item: item};
+        });
+        $$('[data-fee]').forEach(function (fee) {
+            var select = $('select', fee), amount = $('[data-amount]', fee), item = select && prices.items[select.value];
+            if (select) { amount.value = item ? dollars(item.cents).slice(1) : ''; }
+            else { var name = $('[data-label]', fee); name.hidden = !amount.value.trim() && !$('input', name).value; }
+            found.push({gross: cents(amount.value), item: null});
+        });
+        return found;
+    }
+    function discountOf(found) {
+        var select = $('#discount'), rule = select && prices.discounts[select.value];
+        $$('[data-manual]').forEach(function (part) { part.hidden = !rule || rule.kind !== 'manual'; });
+        if (!rule) { return 0; }
+        var base = found.map(function (line) { return line.item && line.item.off && (!rule.keys.length || rule.keys.indexOf(line.item.key) >= 0) ? line.gross : 0; });
+        var sum = base.reduce(function (a, b) { return a + b; }, 0);
+        if (rule.kind === 'manual') { var typed = cents($('[name=discount_amount]').value); return typed <= Math.min(rule.cap, sum) ? typed : 0; }
+        return Math.min(rule.cap, base.reduce(function (a, b) { return a + halfEven(b * rule.bp, 10000); }, 0));
+    }
+    function count() {
+        var found = lines(), off = discountOf(found), rows = $$('[data-item]', $('#items')).length;
+        var total = found.reduce(function (a, line) { return a + line.gross; }, 0) - off, deposit = Math.floor((total + 1) / 2);
+        var plan = ($('[name=plan]:checked') || {}).value || '';
+        $('#total').textContent = dollars(total);
+        $('[data-full]').textContent = total ? dollars(total) + ' at once' : 'The whole amount at once';
+        $('[data-half]').textContent = total ? dollars(deposit) + ' now, ' + dollars(total - deposit) + ' later' : 'Half now, the rest later';
+        $$('[data-plan]').forEach(function (part) { part.hidden = !plan || part.getAttribute('data-plan').indexOf(plan) < 0; });
+        var cut = off ? 'Discount ' + dollars(off) + ' · ' : '';
+        $('#split').textContent = cut + (plan === 'deposit'
+            ? 'Deposit now ' + dollars(deposit) + ', due ' + day($('#due_deposit').value) + ' · Balance ' + dollars(total - deposit) + ', due ' + day($('#due_balance').value)
+            : plan === 'full' ? 'Full payment, due ' + day($('#due_full').value) : 'Choose how the client pays');
+        $('#empty').hidden = rows > 0; $('#cols').hidden = !rows;
+    }
+
+    // --- Rows
+    function add(code) {
+        var row = document.createElement('div'), item = prices.items[code];
+        row.appendChild($('#item').content.cloneNode(true));
+        if (item) {
+            $('[name=line_item]', row).value = code;
+            var name = $('[name=line_name]', row), what = document.createElement('span'), bold = document.createElement('b');
+            name.type = 'hidden'; name.value = item.name; bold.textContent = item.name; what.className = 'what'; what.appendChild(bold); name.after(what);
+            var unit = $('[name=line_unit]', row); unit.value = dollars(item.cents).slice(1); unit.readOnly = true; unit.tabIndex = -1;
+        }
+        $('#items').appendChild(row); count();
+        var target = item ? $('[name=line_quantity]', row) : $('[name=line_name]', row); target.focus(); if (target.select) { target.select(); }
+    }
+    if ($('#add-price')) {
+        var prices_list = $('#add-price'), keyed = false;   // an arrow key changes the value at each step: Enter or Tab adds
+        var take = function () { var code = prices_list.value; keyed = false; if (code) { prices_list.value = ''; add(code); } };
+        prices_list.addEventListener('pointerdown', function () { keyed = false; });
+        prices_list.addEventListener('keydown', function (event) {
+            if (event.key === 'Enter') { event.preventDefault(); take(); } else if (event.key !== ' ') { keyed = true; }
+        });
+        prices_list.addEventListener('change', function () { if (!keyed) { take(); } });
+        prices_list.addEventListener('blur', function () { setTimeout(take, 0); });
+    }
+    if ($('#add-other')) { $('#add-other').addEventListener('click', function () { add(''); }); }
+
+    // --- Square customer
+    function digits(text) { return text.replace(/\D/g, '').slice(-10); }
+    function customer() {
+        var box = $('#customer'), chosen = $('[name=customer]:checked', box) || $('input[type=hidden][name=customer]', box);
+        var email = $('#email').value.trim().toLowerCase(), phone = digits($('#phone').value);
+        var known = chosen && chosen.value !== 'new' ? chosen.dataset : null;
+        var show = {
+            'new': chosen && chosen.value === 'new' && chosen.type === 'radio',
+            'differs': known && known.email && email && known.email !== email,
+            'no-email': known && known.proof && !known.email && email && email === box.dataset.zohoEmail,
+            'no-phone': known && known.proof && !known.phone && phone && phone === box.dataset.zohoPhone
+        };
+        $$('[data-when]', box).forEach(function (part) { part.hidden = !show[part.getAttribute('data-when')]; });
+        if (show.differs) {
+            $$('[data-to]', box).forEach(function (part) { part.textContent = known.email; });
+            $$('[data-from]', box).forEach(function (part) { part.textContent = email; });
+        }
+        var extra = $('#extra');
+        if (extra) { extra.hidden = !extra.dataset.extra && !$('[name^="decide:"][value=same]:checked'); }
+    }
+    function moved() { return $('#email').value.trim().toLowerCase() !== first.email.trim().toLowerCase() || digits($('#phone').value) !== digits(first.phone); }
+    function ready() {
+        var slot = $('[data-slot=existing]'), why = '';
+        if (slot.dataset.scan === 'running') { why = 'Wait for Square, then press Review.'; }
+        else if (slot.dataset.blocks) { why = 'Sending is blocked until Square answers.'; }
+        $('#moved').hidden = !moved();
+        review.disabled = busy || !!why; $('#why').textContent = why; $('#why').hidden = !why;
+    }
+    function refresh() { count(); customer(); ready(); }
+    form.addEventListener('input', refresh); form.addEventListener('change', refresh);
+    document.addEventListener('click', function (event) {
+        var drop = event.target.closest('[data-drop]');
+        if (drop) { drop.closest('[data-item]').parentNode.remove(); refresh(); }
+        var use = event.target.closest('[data-use]');   // the value Zoho has now
+        if (use) { $('#' + use.dataset.use).value = use.dataset.value; use.closest('p').hidden = true; refresh(); }
+        if (event.target.closest('[data-none]')) { $$('[name^="decide:"][value=not]').forEach(function (radio) { radio.checked = true; }); refresh(); }
+    });
+
+    // --- Scan
+    var tries = 0, started = Date.now();
+    function swap(html) {
+        var page = new DOMParser().parseFromString(html, 'text/html');
+        ['existing', 'customer'].forEach(function (name) {
+            var old = $('[data-slot=' + name + ']'), part = $('[data-slot=' + name + ']', page);
+            if (old && part) { old.replaceWith(document.importNode(part, true)); }
+        });
+        refresh();
+    }
+    function still(text) {
+        $$('.wait', $('#existing')).forEach(function (part) {
+            part.textContent = text + ' ';
+            var button = document.createElement('button'); button.type = 'submit'; button.name = 'op'; button.value = 'rescan'; button.textContent = 'Try again'; button.style.marginLeft = '12px'; part.appendChild(button);
+        });
+    }
+    function poll() {
+        fetch(pollUrl, {credentials: 'same-origin'}).then(function (answer) {
+            var word = answer.headers.get('X-Scan-State');
+            if (answer.ok && word && word !== 'running') { return answer.text().then(swap); }
+            if (Date.now() - started < 30000) { setTimeout(poll, 1000); } else { still("{{ msg.STILL_LOOKING|escapejs }}"); }
+        }).catch(function () { if (Date.now() - started < 30000) { setTimeout(poll, 1000); } else { still("{{ msg.STILL_LOOKING|escapejs }}"); } });
+    }
+    if ($('[data-slot=existing]').dataset.scan === 'running') { setTimeout(poll, 400); }
+    var orders = $('#orders');
+    if (orders) {
+        fetch(orders.dataset.url, {credentials: 'same-origin'}).then(function (answer) { if (!answer.ok) { throw answer; } return answer.text(); })
+            .then(function (html) { orders.innerHTML = html; }).catch(function () { orders.textContent = "{{ msg.ORDERS_PARTIAL|escapejs }}"; });
+    }
+
+    // --- Submit
+    var lost = false;
+    form.addEventListener('submit', function (event) {
+        if (!navigator.onLine) { event.preventDefault(); lost = true; $('#offline').hidden = false; $('#offline').scrollIntoView({block: 'center'}); return; }
+        if (busy) { event.preventDefault(); return; }
+        busy = true; setTimeout(ready, 0);
+    });
+    window.addEventListener('online', function () { if (lost) { $('#offline').hidden = true; lost = false; } });
+    window.addEventListener('pageshow', function () { busy = false; refresh(); });
+    if ($('#error')) { $('#error').focus({preventScroll: true}); $('#error').scrollIntoView({block: 'start'}); }
+    $$('[data-place]').forEach(function (anchor) { anchor.addEventListener('click', function () {
+        var place = document.getElementById(anchor.dataset.place), target = place && (place.matches('input, select') ? place : $('input:not([type=hidden]):not([readonly]), select', place));
+        if (target) { setTimeout(function () { target.focus(); }, 0); }
+    }); });
+    $$('#error [data-place]').forEach(function (anchor, index) {   // the same sentence at its field
+        var place = document.getElementById(anchor.dataset.place), part = place && (place.closest('.field') || place);
+        if (!part || part.matches('#items, #extra, .choices, section')) { return; }
+        var hint = document.createElement('p'), field = place.matches('input, select') ? place : $('[aria-invalid]', place);
+        hint.className = 'hint bad'; hint.id = 'bad-' + index; hint.textContent = anchor.textContent; part.appendChild(hint);
+        if (field) { field.setAttribute('aria-describedby', hint.id); }
+    });
+    refresh();
+})();
+</script>
+{% endblock %}

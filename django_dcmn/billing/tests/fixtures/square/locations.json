@@ -1,0 +1,43 @@
+{
+  "locations": [
+    {
+      "id": "LEXAMPLE1",
+      "name": "Main office",
+      "address": {
+        "address_line_1": "1 Example St",
+        "locality": "Washington",
+        "administrative_district_level_1": "DC",
+        "postal_code": "20001",
+        "country": "US"
+      },
+      "timezone": "America/New_York",
+      "capabilities": [
+        "CREDIT_CARD_PROCESSING",
+        "AUTOMATIC_TRANSFERS"
+      ],
+      "status": "ACTIVE",
+      "created_at": "2026-12-04T15:04:05.678Z",
+      "merchant_id": "MLEXAMPLE",
+      "country": "US",
+      "language_code": "en-US",
+      "currency": "USD",
+      "phone_number": "+12025550100",
+      "business_name": "Example",
+      "type": "PHYSICAL",
+      "business_hours": {},
+      "description": "Text",
+      "mcc": "7299"
+    },
+    {
+      "id": "LEXAMPLE2",
+      "name": "Closed office",
+      "status": "INACTIVE",
+      "timezone": "America/New_York",
+      "country": "US",
+      "currency": "USD",
+      "merchant_id": "MLEXAMPLE",
+      "created_at": "2026-12-04T15:04:05.678Z",
+      "language_code": "en-US"
+    }
+  ]
+}

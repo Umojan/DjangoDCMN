@@ -1,0 +1,38 @@
+{
+  "merchant_id": "MLEXAMPLE",
+  "type": "refund.updated",
+  "event_id": "5c5e1f2c-0000-4000-8000-000000000001",
+  "created_at": "2026-12-04T15:04:05.678Z",
+  "data": {
+    "type": "refund",
+    "id": "REFEXAMPLE1",
+    "object": {
+      "refund": {
+        "id": "REFEXAMPLE1",
+        "status": "COMPLETED",
+        "amount_money": {
+          "amount": 1000,
+          "currency": "USD"
+        },
+        "payment_id": "PAYEXAMPLE1",
+        "order_id": "ORDEXAMPLE9",
+        "created_at": "2026-12-04T15:04:05.678Z",
+        "updated_at": "2026-12-04T15:04:05.678Z",
+        "location_id": "LEXAMPLE1",
+        "reason": "Text",
+        "processing_fee": [
+          {
+            "effective_at": "2026-12-04T15:04:05.678Z",
+            "type": "INITIAL",
+            "amount_money": {
+              "amount": -30,
+              "currency": "USD"
+            }
+          }
+        ],
+        "destination_type": "CARD"
+      }
+    }
+  },
+  "location_id": "LEXAMPLE1"
+}

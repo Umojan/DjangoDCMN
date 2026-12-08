@@ -1,0 +1,122 @@
+{% extends "billing/panel/base.html" %}
+{% block title %}{{ number }}{% endblock %}
+{% block panel %}
+<style>
+    .done .tick-in { stroke-dasharray: 24; animation: draw .45s .15s cubic-bezier(.2,.8,.3,1) backwards; } @keyframes draw { from { stroke-dashoffset: 24; } } @media (prefers-reduced-motion: reduce) { .done .tick-in { animation: none; } }
+    .done { display: flex; gap: 16px; align-items: flex-start; } .done svg { flex: none; } .done h2 { font-size: 19px; line-height: 1.35; margin: 4px 0 6px; overflow-wrap: anywhere; } .done p { margin: 0; }
+    .stats { display: grid; grid-template-columns: repeat(3, auto) 1fr; gap: 4px 44px; margin: 24px 0 0; } .stats dt { font-size: 13.5px; color: var(--muted); } .stats dd { margin: 1px 0 0; font-size: 24px; font-weight: 700; letter-spacing: -.02em; line-height: 1.25; } .stats .soft dd { color: var(--muted); font-weight: 600; } .stats + .meter { margin-top: 12px; }
+    .copy { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 10px; margin-top: 18px; } .copy input { font: inherit; font-size: 14px; min-height: 48px; border: 1px solid #c9d3e0; border-radius: 10px; padding: 8px 12px; background: var(--soft); color: #334155; min-width: 0; text-overflow: ellipsis; } .copy button { min-height: 48px; min-width: 128px; }
+    .acts2 { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; } .acts2 form { margin: 0; } .acts2 .end { margin-left: auto; }
+    .job { list-style: none; margin: 4px 0 0; padding: 0; } .job li { display: flex; align-items: center; gap: 14px; padding: 9px 0; color: var(--muted); } .job li::before { content: ""; flex: none; width: 22px; height: 22px; box-sizing: border-box; border-radius: 50%; border: 2px solid #cfd8e5; display: grid; place-items: center; font-size: 13px; font-weight: 700; }
+    .job li.did { color: var(--ink); } .job li.did::before { content: "✓"; background: #16a34a; border-color: #16a34a; color: #fff; }
+    .job li.now { color: var(--ink); font-weight: 700; } .job li.now::before { border-color: #c8d6ec; border-top-color: var(--blue); animation: spin .8s linear infinite; }
+    .raw { width: 100%; border-collapse: collapse; font-size: 13.5px; } .raw th { text-align: left; font-weight: 400; color: var(--muted); padding: 6px 16px 6px 0; width: 45%; vertical-align: top; overflow-wrap: anywhere; } .raw td { padding: 6px 0; vertical-align: top; overflow-wrap: anywhere; font-weight: 600; } .raw tr + tr > * { border-top: 1px solid var(--line); }
+    @media (max-width: 560px) { .copy { grid-template-columns: 1fr; } .stats { grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 4px 12px; } .stats dd { font-size: 18.5px; } .acts2 { display: grid; grid-template-columns: 1fr 1fr; } .acts2 > :is(form, span, .primary) { grid-column: 1 / -1; } .acts2 .end { margin-left: 0; } .acts2 form button { width: 100%; } }
+</style>
+{% if in_flight %}
+<section class="card" id="job" data-url="{{ poll_url }}" aria-live="polite">
+    {% if progress_text %}
+    <div class="wait" style="color:var(--ink); align-items:flex-start; padding:8px 0"><span class="spin" style="flex:none; margin-top:3px"></span><b>{{ progress_text }}</b></div>
+    {% else %}
+    <h2 style="margin-bottom:2px">{% if invoice.delivery == "email" %}Sending the {{ amounts.total }} invoice{% else %}Creating the {{ amounts.total }} invoice{% endif %}</h2>
+    <p class="muted" style="margin-bottom:8px">{{ invoice.ref }} · {{ invoice.title }}</p>
+    <ol class="job">{% for step in steps %}<li class="{% if forloop.counter0 < progress %}did{% elif forloop.counter0 == progress %}now{% endif %}">{{ step }}</li>{% endfor %}</ol>
+    {% endif %}
+    <p class="muted" id="still" style="margin:10px 0 0" hidden>{{ still_working }}</p>
+    <noscript><p class="muted">{{ still_working }}</p></noscript>
+</section>
+<p style="text-align:center"><a class="tap" href="{{ source.url }}" target="_blank" rel="noopener noreferrer">Open in Zoho&nbsp;↗</a></p>
+{% elif invoice.stage == "dry_run" %}
+<section class="card">
+    <div class="done">
+        <svg width="40" height="40" viewBox="0 0 40 40" fill="none" aria-hidden="true"><circle cx="20" cy="20" r="20" fill="#fef3c7"/><path d="M13 20h14" stroke="#92400e" stroke-width="3" stroke-linecap="round"/></svg>
+        <div><h2>{{ dry_run_text }}</h2><p class="muted">This is what DCMN would send to Square. Client data is left out.</p></div>
+    </div>
+    <dl class="stats num"><div><dt>Total</dt><dd>{{ amounts.total }}</dd></div>{% for part in schedule %}<div><dt>{{ part.label }}</dt><dd>{{ part.amount }}</dd></div>{% endfor %}</dl>
+</section>
+{% for name, rows in bodies %}
+<section class="card"><h2>{{ name }}</h2><table class="raw">{% for path, value in rows %}<tr><th scope="row">{{ path }}</th><td>{{ value }}</td></tr>{% endfor %}</table></section>
+{% endfor %}
+<p style="text-align:center"><a class="tap" href="{{ page_url }}">New invoice on this record</a></p>
+{% else %}
+<section class="card">
+    <div class="done">
+        {% if chip.css == "canceled" or chip.css == "failed" %}<svg width="40" height="40" viewBox="0 0 40 40" fill="none" aria-hidden="true"><circle cx="20" cy="20" r="20" fill="#e8ecf2"/><path d="m14 14 12 12m0-12L14 26" stroke="#475569" stroke-width="2.6" stroke-linecap="round"/></svg>
+        {% elif chip.css == "refunded" %}<svg width="40" height="40" viewBox="0 0 40 40" fill="none" aria-hidden="true"><circle cx="20" cy="20" r="20" fill="#ffedd5"/><path d="M16 13l-5 5 5 5m-5-5h12a6 6 0 0 1 0 12h-3" stroke="#9a3412" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        {% else %}<svg width="40" height="40" viewBox="0 0 40 40" fill="none" aria-hidden="true"><circle cx="20" cy="20" r="20" fill="#dcfce7"/><path class="tick-in" d="m12.5 20.5 5 5 10-11" stroke="#166534" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>{% endif %}
+        <div><h2>{% if closed_now %}Invoice {{ number }} {{ closed_now }}{% else %}{{ headline }}{% endif %}</h2>
+            <p>{% if not closed_now %}<span class="chip {{ chip.css }}">{{ chip.word }}</span> {% endif %}{% if invoice.is_extra %}<span class="chip">extra charge</span> {% endif %}<span class="muted"{% if not closed_now %} style="margin-left:4px"{% endif %}>{{ invoice.ref }}{% if sent_on %} · {% if invoice.delivery == "email" %}sent{% else %}created{% endif %} {{ sent_on }} by {{ sent_by }}{% endif %}</span></p>
+            {% if invoice.cancel_reason and dead %}<p class="muted" style="margin-top:4px">Reason: {{ invoice.cancel_reason }}</p>{% endif %}</div>
+    </div>
+    {% if family_note %}<div class="msg">{{ family_note }}</div>{% endif %}
+    <dl class="stats num">
+        <div><dt>Total</dt><dd>{{ amounts.total }}</dd></div>
+        <div{% if not invoice.paid_net_cents %} class="soft"{% endif %}><dt>Paid{% if refunded %} (after refunds){% endif %}</dt><dd>{{ paid }}</dd></div>
+        <div{% if not invoice.balance_due_cents %} class="soft"{% endif %}><dt>Balance</dt><dd>{{ balance }}</dd></div>
+    </dl>
+    {% if not dead %}<span class="meter{% if percent == 100 %} paid{% endif %}" aria-hidden="true"><i style="width:{{ percent }}%"></i></span>{% endif %}
+    {% if payments %}<div class="plan">{% for part in payments %}<div><span>{{ part.label }}</span><b class="num">{{ part.amount }}</b><span>due {{ part.due }}</span>{% if part.word %}<span class="chip {{ part.css }}">{{ part.word }}</span>{% endif %}</div>{% endfor %}</div>{% endif %}
+    {% if refunded or refund_pending %}<p class="hint">{% if refunded %}Refunded {{ refunded }}.{% endif %}{% if refund_pending %} Refund pending {{ refund_pending }}.{% endif %}</p>{% endif %}
+    {% if link and not closed_now %}
+    <div class="copy"><label class="sr" for="link">Invoice link</label><input id="link" type="text" readonly value="{{ link }}"><button type="button" class="primary" id="copy">Copy link</button></div>
+    <p class="hint" id="copied" role="status" hidden>{{ copied }}</p>
+    {% endif %}
+    <div class="acts2">
+        {% if dead %}<a class="button primary" href="{{ page_url }}">New invoice on this record</a>{% endif %}
+        <a class="button" href="{{ source.url }}" target="_blank" rel="noopener noreferrer">Open in Zoho</a>
+        {% if link and invoice.square_status != "DELETED" %}<a class="button" href="{{ link }}" target="_blank" rel="noopener noreferrer">Open the invoice</a>{% endif %}
+        {% if may_detach %}<form method="post" action="{{ page_url }}">{% csrf_token %}<input type="hidden" name="op" value="detach"><input type="hidden" name="invoice" value="{{ invoice.public_id }}"><button type="submit">Not for this order</button></form>{% endif %}
+        {% if may_cancel %}{% if manager %}<form method="post" action="{{ page_url }}" class="end">{% csrf_token %}<input type="hidden" name="op" value="cancel"><input type="hidden" name="invoice" value="{{ invoice.public_id }}"><button type="submit" class="danger">Cancel invoice</button></form>{% else %}<span class="muted end">{{ cancel_role }}</span>{% endif %}{% endif %}
+    </div>
+    {% if zoho_line %}<p class="hint" style="margin-top:18px; padding-top:14px; border-top:1px solid var(--line)"><span class="dot {{ zoho_state }}" aria-hidden="true"></span>{{ zoho_line }}</p>{% endif %}
+</section>
+<section class="card">
+    <h2>{{ invoice.title }}</h2>
+    <table class="bill">
+        <thead><tr><th scope="col">Item</th><th scope="col" class="num">Qty</th><th scope="col" class="num unit">Unit price</th><th scope="col" class="num">Amount</th></tr></thead>
+        <tbody>{% for line in lines %}<tr><td><b>{{ line.name }}</b>{% if line.note %}<small>{{ line.note }}</small>{% endif %}</td><td class="num">{{ line.quantity }}</td><td class="num unit">{{ line.unit }}</td><td class="num">{{ line.gross }}</td></tr>{% endfor %}</tbody>
+    </table>
+    <dl class="sums num">
+        {% if amounts.has_discount %}<div><dt>{{ amounts.discount_name|default:"Discount" }}</dt><dd>−{{ amounts.discount }}</dd></div>{% endif %}
+        <div><dt>Total</dt><dd><b>{{ amounts.total }}</b></dd></div>
+    </dl>
+</section>
+{% if not dead %}<p style="text-align:center"><a class="tap" href="{{ page_url }}">Back to this record</a></p>{% endif %}
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+    var job = document.getElementById('job');
+    if (job) {
+        var started = Date.now();
+        var poll = function () {
+            fetch(job.dataset.url, {credentials: 'same-origin'}).then(function (answer) { return answer.ok ? answer.json() : null; }).then(function (state) {
+                if (state && state.done) { location.replace("{{ self_url|escapejs }}"); return; }
+                if (state) { Array.prototype.forEach.call(job.querySelectorAll('.job li'), function (item, index) { item.className = index < state.step ? 'did' : index === state.step ? 'now' : ''; }); }
+                next();
+            }).catch(next);
+        };
+        var next = function () { if (Date.now() - started < 60000) { setTimeout(poll, 2000); } else { document.getElementById('still').hidden = false; Array.prototype.forEach.call(job.querySelectorAll('.spin, .now'), function (item) { item.style.animation = 'none'; }); } };
+        setTimeout(poll, 600);
+    }
+    var copy = document.getElementById('copy');
+    if (copy) {
+        copy.addEventListener('click', function () {
+            var field = document.getElementById('link');
+            var ok = function () {
+                copy.textContent = 'Copied'; document.getElementById('copied').textContent = "{{ copied|escapejs }}"; document.getElementById('copied').hidden = false; setTimeout(function () { copy.textContent = 'Copy link'; }, 4000);
+                var data = new FormData(); data.append('op', 'copied'); data.append('invoice', "{{ invoice.public_id }}"); data.append('csrfmiddlewaretoken', "{{ csrf_token }}");
+                fetch("{{ page_url|escapejs }}", {method: 'POST', body: data, credentials: 'same-origin'}).catch(function () {});
+            };
+            var by_hand = function () {
+                var done = false; field.focus(); field.select();
+                try { done = document.execCommand('copy'); } catch (error) { /* the text stays selected */ }
+                if (done) { ok(); } else { document.getElementById('copied').textContent = "{{ copy_by_hand|escapejs }}"; document.getElementById('copied').hidden = false; }
+            };
+            if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(field.value).then(ok, by_hand); } else { by_hand(); }
+        });
+    }
+})();
+</script>
+{% endblock %}

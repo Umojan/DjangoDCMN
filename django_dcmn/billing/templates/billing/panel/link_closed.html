@@ -1,0 +1,11 @@
+{% extends "crm/panel/base.html" %}
+{% block title %}Invoice{% endblock %}
+{% block content %}
+<div class="card" style="text-align:center; padding:44px 28px; margin-top:10vh">
+    <p style="font-size:13px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:#003e9c; margin-bottom:14px">DC Mobile Notary</p>
+    <h1 style="font-size:22px; line-height:1.35; max-width:400px; margin:0 auto 12px">This invoice link is not active.</h1>
+    <p style="font-size:15px; max-width:400px; margin:0 auto">Please contact DC Mobile Notary{% if phone or email %}:{% endif %}</p>
+    {% if phone %}<p style="margin:12px 0 0; font-size:17px"><a href="tel:{{ phone }}">{{ phone }}</a></p>{% endif %}
+    {% if email %}<p style="margin:6px 0 0; font-size:17px"><a href="mailto:{{ email }}">{{ email }}</a></p>{% endif %}
+</div>
+{% endblock %}
