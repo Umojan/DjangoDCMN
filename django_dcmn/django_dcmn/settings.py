@@ -291,6 +291,7 @@ QUOTE_TURNSTILE_REQUIRED = config('QUOTE_TURNSTILE_REQUIRED', default=False, cas
 QUOTE_TURNSTILE_SECRET_KEY = config('QUOTE_TURNSTILE_SECRET_KEY', default='')  # quote widget only, never the B2B key
 QUOTES_HOURLY_CEILING = config('QUOTES_HOURLY_CEILING', default=60, cast=int)          # spam circuit → held
 QUOTES_PROXY_HOPS = config('QUOTES_PROXY_HOPS', default=1, cast=int)                   # X-Forwarded-For hop for throttles
+QUOTES_CLIENT_IP_HEADER = config('QUOTES_CLIENT_IP_HEADER', default='x-real-ip')       # x-real-ip|x-forwarded-for
 QUOTE_V3_SHADOW_LEGACY = config('QUOTE_V3_SHADOW_LEGACY', default=False, cast=bool)      # S1 shadow mode
 QUOTES_NOTIFY_EMAILS = _env_list('QUOTES_NOTIFY_EMAILS')                               # empty → EMAIL_OFFICE_RECEIVER
 QUOTES_TEST_NOTIFY_EMAILS = _env_list('QUOTES_TEST_NOTIFY_EMAILS')                     # empty → EMAIL_OFFICE_RECEIVER

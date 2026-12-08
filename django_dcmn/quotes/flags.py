@@ -10,6 +10,7 @@ logger = logging.getLogger(__name__)
 
 IntakeMode = Literal['none', 'primary']
 SubformMode = Literal['off', 'auto']
+ClientIpHeader = Literal['x-real-ip', 'x-forwarded-for']
 PII_HASH_SALT_MIN = 32
 
 
@@ -82,6 +83,12 @@ def hourly_ceiling() -> int:
 
 def proxy_hops() -> int:
     return max(int(read('QUOTES_PROXY_HOPS', 1)), 0)
+
+
+def client_ip_header() -> ClientIpHeader:
+    """The header that names the caller (quotes.antispam.client_ip). Anything else is the default `x-real-ip`."""
+    choices = ('x-real-ip', 'x-forwarded-for')
+    return read_choice('QUOTES_CLIENT_IP_HEADER', choices, 'x-real-ip')  # type: ignore[return-value]
 
 
 def shadow_legacy() -> bool:

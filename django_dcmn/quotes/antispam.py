@@ -104,18 +104,34 @@ def read_body(request) -> bytes | None:
     return None if len(raw) > MAX_BODY_BYTES else raw
 
 
-def client_ip(request) -> str | None:
-    """The X-Forwarded-For entry QUOTES_PROXY_HOPS from the right (added by our proxy), else REMOTE_ADDR.
+def _one_address(value) -> str | None:
+    """One IP address as text, else None: a list, a port, brackets or an IPv6 zone (`%eth0`) are refused."""
+    try:
+        address = ipaddress.ip_address(str(value or '').strip())
+    except ValueError:
+        return None
+    return None if getattr(address, 'scope_id', None) else str(address)
 
-    For the quote views only; the global NUM_PROXIES is untouched (DESIGN §3.5 row 3, ASSUMPTION A6).
+
+def client_ip(request) -> str | None:
+    """The caller's address: quote throttles, the CRM engine log, the billing login limit, link throttle and audit.
+
+    QUOTES_CLIENT_IP_HEADER (DESIGN §3.5 row 3, ASSUMPTION A6):
+    - `x-real-ip` (default): X-Real-IP when it is one address. Railway's edge sets it to the address it saw.
+      Without it (a local run, a test) or with a value that is not one address: the rule below.
+    - `x-forwarded-for`: the X-Forwarded-For entry QUOTES_PROXY_HOPS from the right, else REMOTE_ADDR.
+      On Railway that entry can be what the caller sent: on 2026-12-01 Zoho button calls were stored as 198.51.x.x,
+      a documentation range (sprint-14 square/BUILD-STATUS.md §12).
+    The global NUM_PROXIES (DRF) is untouched.
     """
+    if flags.client_ip_header() == 'x-real-ip':
+        real = _one_address(request.META.get('HTTP_X_REAL_IP'))
+        if real:
+            return real
     hops = flags.proxy_hops()
     forwarded = [part.strip() for part in request.META.get('HTTP_X_FORWARDED_FOR', '').split(',') if part.strip()]
     candidate = forwarded[-min(hops, len(forwarded))] if hops and forwarded else request.META.get('REMOTE_ADDR', '')
-    try:
-        return str(ipaddress.ip_address(candidate))
-    except ValueError:
-        return None
+    return _one_address(candidate)
 
 
 class _QuoteThrottle(AnonRateThrottle):

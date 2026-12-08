@@ -33,6 +33,8 @@ One step after another, A to N. Each step says who does it, what to do, how to c
 
 `PII_HASH_SALT` is already set for the quote form. It must be there on both services, the same, 32 characters or more. Never change it later.
 
+`QUOTES_CLIENT_IP_HEADER` stays empty (`x-real-ip`): see step A.
+
 ## How to stop
 
 | How | What it stops | How fast |
@@ -60,9 +62,11 @@ In an incident: pause first, then cancel the wrong invoices in the panel or in S
 
 ## A. Code in production, everything off
 
-1. Vlad, before the deploy: check on Railway which entry of `X-Forwarded-For` is the client's own address, and set `QUOTES_PROXY_HOPS` to it (empty means 1, the last entry). Where to look: `/admin/` → CRM — Engine requests → the row of a call you know (the Zoho test call of 2026-11-30), field `ip`. It must be the public address of the caller (there: an address of Zoho). An address that starts with `10.` or `100.64.`, or the same address on the rows of all callers, is a proxy: raise the number by 1 and look at a new call. The login limit is live from this step on, also with invoices off: 10 wrong passwords in 10 minutes for one name from one address, and 50 for one name or from one address. With a wrong number all people share one address, and 50 wrong passwords from anywhere close the login for everybody for 10 minutes.
+1. Vlad, before the deploy: nothing to set. The address of a caller is now Railway's `X-Real-IP` (`QUOTES_CLIENT_IP_HEADER`, empty means `x-real-ip`). It was the right-most `X-Forwarded-For` entry, and on 2026-12-01 that entry held addresses the callers had sent (`198.51.x.x`, a documentation range). The same address feeds the quote throttles (live today), the CRM log, the login limit and the panel audit. The login limit is live from this step on, also with invoices off: 10 wrong passwords in 10 minutes for one name from one address, and 50 for one name or from one address. If all people shared one address, 50 wrong passwords from anywhere would close the login for everybody for 10 minutes: point 3 checks it.
 2. Vlad, with the owner's OK: deploy, run `migrate`. No invoice setting is set yet.
-3. Check: the admin login works. Then, with a made-up name that nobody has: from a phone on the mobile network (Wi-Fi off) enter 10 wrong passwords, and once more. The phone must say `Too many failed logins. Try again in 10 minutes.` Now enter the same made-up name from the office: it must show the **normal** login error. If the office is refused too, everybody has one address: the hop number is wrong, go back to point 1. The counter ends by itself after 10 minutes.
+3. Check: the admin login works. Then two checks of the address, with made-up names that nobody has. Each counter ends by itself after 10 minutes.
+   - Forged headers. From the office: `python3 scripts/check_client_ip.py https://api.dcmobilenotary.net`. It must end with `PASS`. Run it at most twice in 10 minutes. `FAIL` means the server takes an address the caller sent: go back (below) and stop here. `QUOTES_CLIENT_IP_HEADER=x-forwarded-for` on both services only brings back the old rule, which has the same hole.
+   - Different people, different addresses. From a phone on the mobile network (Wi-Fi off) enter 10 wrong passwords for a made-up name, and once more. The phone must say `Too many failed logins. Try again in 10 minutes.` Now enter the same made-up name from the office: it must show the **normal** login error. If the office is refused too, everybody has one address: go back (below) and stop here.
 4. Check: `square_check` starts and shows `flags off`; `https://api.dcmobilenotary.net/billing/panel/` says `Square invoices are switched off. Nothing was created.`
 
 Back: deploy the version before. The new tables can stay. From then on make a user **inactive** and do not delete one (and do not delete a quote that was billed): the old version does not know the links of the new tables and the delete answers 500. If the old version is to stay for good and no invoice was made: run `migrate billing zero` while the new version is still deployed, then go back.

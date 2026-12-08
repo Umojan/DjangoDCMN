@@ -10,7 +10,7 @@ from django.test import RequestFactory, override_settings
 from django.utils import timezone
 
 from crm.testing import FakeResponse, NoNetworkTestCase, make_quote_submission
-from quotes import antispam
+from quotes import antispam, flags
 from quotes.models import QuoteRejection, QuoteSubmission
 from quotes.tests.test_contract import enabled, load_fixture, make_body, next_ip, normalised, post, row_counts
 
@@ -166,6 +166,16 @@ class ThrottleTests(NoNetworkTestCase):
         self.assertEqual(QuoteSubmission.objects.count(), 5)
         self.assertFalse(QuoteRejection.objects.exists())
 
+    def test_ip_burst_ignores_a_forged_forwarded_for(self):
+        """Railway's X-Real-IP is the same on every request of one caller, whatever X-Forwarded-For it sends."""
+        real = '203.0.113.40'
+        statuses = [post(self.client, make_body(contact={'email': f'forged{n}@example.com'}),
+                         headers={'x-real-ip': real, 'x-forwarded-for': f'198.51.100.{n}'}).status_code
+                    for n in range(6)]
+        self.assertEqual(statuses, [201] * 5 + [429])
+        self.assertEqual(QuoteSubmission.objects.count(), 5)
+        self.assertEqual(set(QuoteSubmission.objects.values_list('ip', flat=True)), {real})
+
     def test_email_throttle_429(self):
         for n in range(3):
             self.assertEqual(post(self.client, make_body(contact={'message': f'quote {n}'})).status_code, 201)
@@ -208,6 +218,52 @@ class ProxyHopTests(NoNetworkTestCase):
         self.assertEqual(antispam.client_ip(spoofed), None)
         self.assertEqual(throttle.get_ident(spoofed), 'unknown')
         self.assertEqual(antispam.QuoteSustainedThrottle().get_ident(request), '198.51.100.2')
+
+        zone = RequestFactory().post('/', HTTP_X_FORWARDED_FOR='fe80::1%eth0', REMOTE_ADDR='10.1.1.1')
+        self.assertEqual(antispam.client_ip(zone), None)   # GenericIPAddressField could not store it
+
+
+class ClientIpHeaderTests(NoNetworkTestCase):
+    """QUOTES_CLIENT_IP_HEADER: X-Real-IP (Railway's edge) first, else the X-Forwarded-For hop (BUILD-STATUS §12)."""
+
+    FORGED = '198.51.100.1, 198.51.100.2'
+
+    def request(self, **meta):
+        return RequestFactory().post('/api/quote-requests/', REMOTE_ADDR='10.1.1.1', **meta)
+
+    def test_default_is_x_real_ip(self):
+        self.assertEqual(flags.client_ip_header(), 'x-real-ip')
+        for value, expected in (('X-Forwarded-For', 'x-forwarded-for'), (' x-real-ip ', 'x-real-ip'),
+                                ('', 'x-real-ip'), (None, 'x-real-ip'), ('forwarded', 'x-real-ip')):
+            with self.subTest(value=value), override_settings(QUOTES_CLIENT_IP_HEADER=value):
+                self.assertEqual(flags.client_ip_header(), expected)
+
+    def test_real_ip_wins_over_a_forged_forwarded_for(self):
+        request = self.request(HTTP_X_REAL_IP='203.0.113.9', HTTP_X_FORWARDED_FOR=self.FORGED)
+        for hops in (0, 1, 2, 5):
+            with self.subTest(hops=hops), override_settings(QUOTES_PROXY_HOPS=hops):
+                self.assertEqual(antispam.client_ip(request), '203.0.113.9')
+                self.assertEqual(antispam.QuoteBurstThrottle().get_ident(request), '203.0.113.9')
+                self.assertEqual(antispam.QuoteSustainedThrottle().get_ident(request), '203.0.113.9')
+        self.assertEqual(antispam.client_ip(self.request(HTTP_X_REAL_IP=' 203.0.113.9 ')), '203.0.113.9')
+        self.assertEqual(antispam.client_ip(self.request(HTTP_X_REAL_IP='2001:DB8:0::1')), '2001:db8::1')
+
+    def test_not_one_address_falls_back_to_the_hop(self):
+        for value in ('', '   ', 'unknown', '203.0.113.9, 198.51.100.7', '203.0.113.9:443', '[2001:db8::1]',
+                      '[2001:db8::1]:443', 'fe80::1%eth0', '203.0.113.256'):
+            with self.subTest(value=value):
+                request = self.request(HTTP_X_REAL_IP=value, HTTP_X_FORWARDED_FOR=self.FORGED)
+                self.assertEqual(antispam.client_ip(request), '198.51.100.2')
+                self.assertEqual(antispam.client_ip(self.request(HTTP_X_REAL_IP=value)), '10.1.1.1')
+        self.assertEqual(antispam.client_ip(self.request()), '10.1.1.1')   # a local run: no proxy header at all
+
+    @override_settings(QUOTES_CLIENT_IP_HEADER='x-forwarded-for')
+    def test_x_forwarded_for_keeps_the_old_rule(self):
+        request = self.request(HTTP_X_REAL_IP='203.0.113.9', HTTP_X_FORWARDED_FOR='203.0.113.7, 198.51.100.2')
+        for hops, ident in ((1, '198.51.100.2'), (2, '203.0.113.7'), (5, '203.0.113.7'), (0, '10.1.1.1')):
+            with self.subTest(hops=hops), override_settings(QUOTES_PROXY_HOPS=hops):
+                self.assertEqual(antispam.client_ip(request), ident)
+        self.assertEqual(antispam.client_ip(self.request(HTTP_X_REAL_IP='203.0.113.9')), '10.1.1.1')
 
 
 @enabled

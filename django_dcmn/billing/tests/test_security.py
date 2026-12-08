@@ -12,7 +12,7 @@ from django.contrib.auth import authenticate
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.auth.signals import user_logged_in
 from django.core.cache import cache, caches
-from django.test import Client
+from django.test import Client, override_settings
 from redis.exceptions import TimeoutError as RedisTimeout
 
 from billing import security
@@ -69,6 +69,24 @@ class LoginLimitTests(BillingTestCase):
         self.assertContains(response, 'Too many failed logins')
         self.assertNotIn('_auth_user_id', self.client.session)
         self.assertEqual(self.attempt(make_user().username, PASSWORD).status_code, 302)   # a colleague in the office
+
+    def forged(self, name, number, real='203.0.113.50'):
+        """What scripts/check_client_ip.py (repo root) sends: another forged X-Forwarded-For each time."""
+        return self.client.post(LOGIN, {'username': name, 'password': 'wrong'},
+                                headers={'x-real-ip': real, 'x-forwarded-for': f'198.51.100.{number}'})
+
+    def test_a_forged_forwarded_for_does_not_reset_the_limit(self):
+        """Railway's X-Real-IP is the caller's; X-Forwarded-For is what the caller sent (BUILD-STATUS §12)."""
+        for number in range(10):
+            self.assertNotContains(self.forged('zz-ipcheck-nobody', number), 'Too many failed logins')
+        self.assertContains(self.forged('zz-ipcheck-nobody', 10), 'Too many failed logins')
+        self.assertNotContains(self.forged('zz-ipcheck-nobody', 11, real='203.0.113.51'), 'Too many failed logins')
+
+    @override_settings(QUOTES_CLIENT_IP_HEADER='x-forwarded-for')
+    def test_the_old_rule_lets_a_forged_forwarded_for_reset_it(self):
+        """The hole the default closes, and what the check script reports as FAIL."""
+        for number in range(11):
+            self.assertNotContains(self.forged('zz-ipcheck-nobody', number), 'Too many failed logins')
 
     def test_nobody_locks_a_named_login_from_another_address(self):
         user = make_user()
