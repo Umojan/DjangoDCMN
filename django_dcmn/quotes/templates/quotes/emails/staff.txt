@@ -1,6 +1,9 @@
 {% autoescape off %}{% for line in first_lines %}{{ line }}
 {% endfor %}
-{{ receipt }}
-
+{% for row in facts %}{{ row.label }}: {{ row.value }}
+{% endfor %}
 {% for link in links %}{{ link.label }}{% if link.url %} {{ link.url }}{% endif %}{% if link.note %} {{ link.note }}{% endif %}
-{% endfor %}{% endautoescape %}
+{% endfor %}
+Full request
+{{ receipt }}
+{% endautoescape %}

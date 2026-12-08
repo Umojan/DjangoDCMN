@@ -293,6 +293,7 @@ def _notary_typed(facts: 'Facts') -> dict:
 
 
 def _mobile_notary_typed(facts: 'Facts') -> dict:
+    """The step-2 ZIP of older pages, only when the client gave no address or ZIP in the contact step."""
     fields = _notary_typed(facts)
     if facts.typed.get('zip') and not facts.client.get('address'):
         fields['Client_Address_Location'] = f'ZIP {facts.typed["zip"]}'
@@ -564,6 +565,8 @@ def comments_block(spec: ServiceSpec, facts: 'Facts', *, extra: list[str] | None
         head.append(f'{contact} · When: {typed["when_label"]}' if typed.get('when_label') else contact)
     if not (facts.client.get('email') or facts.client.get('phone_e164') or facts.client.get('phone_raw')):
         head.append(NO_CONTACT_DETAILS)
+    if kind == 'quote' and not spec.client.address and facts.client.get('address'):
+        head.append(f'Address: {facts.client["address"]}')   # the module has no address field to write it to
     head += spec.notes(facts) + list(extra or [])
     url = facts.source.get('url')
     tail = [f'{"Quote" if facts.source.get("module") == "Get_A_Quote_Leads" else "Source"}: {url}'] if url else []

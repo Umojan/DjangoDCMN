@@ -11,7 +11,7 @@ from django.utils.html import format_html
 from crm.models import ServiceLink
 
 from .models import QuotePhoneMatch, QuoteLine, QuoteRejection, QuoteSubmission, ShadowRun
-from .render import comments_text, lines_text, receipt_text
+from .render import comments_text, lines_text, receipt_text, zip_text
 
 
 class ReadOnlyAdminMixin:
@@ -111,15 +111,16 @@ class QuoteSubmissionAdmin(QuoteSubmissionActionsMixin, ReadOnlyAdminMixin, admi
                     'sync_step', 'staff_email_status', 'confirmation_email_status', 'zoho_link', 'is_test')
     list_filter = ('spam_status', 'sync_status', 'staff_email_status', 'confirmation_email_status', 'is_test',
                    'intake_mode', 'needs_review')
-    search_fields = ('reference', 'email_normalized', 'phone_last10', 'full_name', 'zoho_record_id')
+    search_fields = ('reference', 'email_normalized', 'phone_last10', 'full_name', 'zoho_record_id', 'address',
+                     'zip_code')
     date_hierarchy = 'created_at'
     inlines = (QuoteLineInline, ServiceLinkInline)
     fieldsets = (
         (None, {'fields': ('reference', 'submission_id', 'created_at', 'is_test', 'locale', 'form_version',
                            'schema_version', 'needs_review', 'contract_warnings')}),
-        ('Contact', {'fields': ('full_name', 'email', 'phone_raw', 'phone_e164', 'phone_valid',
-                                'preferred_channel', 'effective_channel', 'whatsapp_opt_in', 'sms_opt_in',
-                                'when', 'deadline', 'message', 'terms_method', 'terms_version',
+        ('Contact', {'fields': ('full_name', 'email', 'phone_raw', 'phone_e164', 'phone_valid', 'address',
+                                'zip_with_area', 'preferred_channel', 'effective_channel', 'whatsapp_opt_in',
+                                'sms_opt_in', 'when', 'deadline', 'message', 'terms_method', 'terms_version',
                                 'consent_text_version')}),
         ('Request', {'fields': ('primary_service', 'service_keys', 'price_notes', 'page_url', 'referrer_path',
                                 'entry', 'timing', 'client', 'attribution_data', 'files_dropped', 'amendments')}),
@@ -141,6 +142,10 @@ class QuoteSubmissionAdmin(QuoteSubmissionActionsMixin, ReadOnlyAdminMixin, admi
 
     def get_readonly_fields(self, request, obj=None):
         return [field for _name, options in self.get_fieldsets(request, obj) for field in options['fields']]
+
+    @admin.display(description='ZIP')
+    def zip_with_area(self, obj):
+        return zip_text(obj.zip_code) if obj.zip_code else '—'
 
     @admin.display(description='Zoho')
     def zoho_link(self, obj):

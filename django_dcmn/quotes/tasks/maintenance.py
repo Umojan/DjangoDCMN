@@ -62,8 +62,8 @@ def erase_quote_pii(quote: QuoteSubmission) -> None:
     now = timezone.now()
     with transaction.atomic():
         QuoteSubmission.objects.filter(pk=quote.pk).update(
-            full_name='', email='', email_normalized='', phone_raw='', phone_e164='', phone_last10='',
-            message='', raw_payload=None, amendments=_without_payloads(quote.amendments or []), ip=None,
+            full_name='', email='', email_normalized='', phone_raw='', phone_e164='', phone_last10='', address='',
+            zip_code='', message='', raw_payload=None, amendments=_without_payloads(quote.amendments or []), ip=None,
             user_agent='', page_url='', attribution_data=None, pii_erased_at=now, updated_at=now,
         )
         for line in QuoteLine.objects.filter(quote=quote):

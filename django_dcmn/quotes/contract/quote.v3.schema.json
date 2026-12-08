@@ -149,6 +149,8 @@
         "full_name": {"type": "string", "minLength": 2, "maxLength": 100},
         "email": {"type": "string", "maxLength": 254},
         "phone": {"type": "string", "maxLength": 40},
+        "address": {"type": ["string", "null"], "maxLength": 200},
+        "zip": {"type": ["string", "null"], "pattern": "^([0-9]{5}(-[0-9]{4})?)?$"},
         "preferred_channel": {"enum": ["call", "text", "whatsapp", "email", null]},
         "when": {"enum": ["standard", "asap", "by_date", "unsure", null]},
         "deadline": {"type": ["string", "null"], "format": "date"},

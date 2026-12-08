@@ -1,14 +1,18 @@
 """Staff email and client confirmation of a v3 submission (DESIGN §5.6).
 
-The staff email keeps the legacy quote subject and daily Gmail thread (must-not-break #7) and carries the
-full receipt, so the office has the request even when Zoho is down. The client confirmation is built but
-off (`QUOTE_V3_CONFIRMATION_EMAIL`, C12). Both claim `pending → sending` before sending, so a task delivered
-twice sends once; three failed sends mark the email `failed` and alert ops.
+The staff email keeps the legacy quote subject and daily Gmail thread (must-not-break #7). It opens with the key
+facts (`staff_facts`) and the links, and ends with the full receipt, so the office has the request even when Zoho
+is down. The client confirmation is built but off (`QUOTE_V3_CONFIRMATION_EMAIL`, C12). Both claim
+`pending → sending` before sending, so a task delivered twice sends once; three failed sends mark the email
+`failed` and alert ops.
 """
 
 import logging
+import re
 from datetime import timezone as dt_timezone
+from urllib.parse import quote as quote_uri
 
+import phonenumbers
 from django.conf import settings
 from django.core.cache import cache
 from django.core.mail import EmailMultiAlternatives
@@ -18,10 +22,10 @@ from django.utils import timezone
 from crm.alerts import alert_ops
 
 from . import contract as c
-from . import flags, phone_match
+from . import flags, geo, phone_match
 from .antispam import confirmation_blocked, has_url
 from .models import QuoteLine, QuoteSubmission
-from .render import SPAM_SIGNALS, line_price_text, receipt_text
+from .render import MEETING_ZIP_NOTE, SPAM_SIGNALS, contact_line, line_price_text, meeting_zip, receipt_text
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +34,7 @@ THREAD_ID = '<quote-request-thread-{day}@dcmobilenotary.com>'
 SEND_TRIES = 3
 FAILURE_COUNT_TTL_S = 2 * 24 * 3600
 OFFICE_PHONE = '+1 202-247-0837'
+MAILTO_SAFE = "@!$'*+"   # RFC 6068 qchar delimiters kept as is; letters, digits and -._~ always are
 
 CONFIRMATION_SUBJECTS = {
     'en': 'Quote Request {reference} Received — DC Mobile Notary',
@@ -74,6 +79,56 @@ def staff_first_lines(quote: QuoteSubmission) -> list[str]:
     return lines
 
 
+def staff_facts(quote: QuoteSubmission) -> list[dict]:
+    """The rows at the top of the staff email: `label`, `value`, and optionally `href` (tel:/mailto:),
+    `local` (a DC, MD or VA ZIP, shown prominently) or `muted` (nothing given)."""
+    rows = [
+        {'label': 'Services', 'value': quote.display_services},
+        {'label': 'Name', 'value': quote.full_name},
+        {'label': 'Phone', 'value': display_phone(quote), 'href': phone_href(quote)},
+        {'label': 'Email', 'value': quote.email, 'href': mailto_href(quote.email)},
+        {'label': 'Address', 'value': quote.address or 'not given', 'muted': not quote.address},
+    ]
+    zip_code = quote.zip_code or meeting_zip(quote)
+    if zip_code:
+        area = geo.zip_area(zip_code)
+        label = geo.AREA_LABELS.get(area)
+        value = f'{zip_code} · {label}' if label else zip_code
+        if not quote.zip_code:
+            value += f' ({MEETING_ZIP_NOTE})'
+        rows.append({'label': 'ZIP', 'value': value, 'local': area in geo.LOCAL_AREAS})
+    contact, _, when = contact_line(quote).removeprefix('Contact: ').partition(' · When: ')
+    rows.append({'label': 'Contact', 'value': contact})
+    if when:
+        rows.append({'label': 'When', 'value': when})
+    if quote.message:
+        rows.append({'label': 'Message', 'value': quote.message})
+    return rows
+
+
+def mailto_href(email: str) -> str:
+    """`mailto:` with the address percent-encoded: a `?`, `#` or `%` the email validator allows in the local part
+    would otherwise start headers or a fragment in the link."""
+    return f'mailto:{quote_uri(email, safe=MAILTO_SAFE)}' if email else ''
+
+
+def display_phone(quote: QuoteSubmission) -> str:
+    """`+1 202-555-0147` for a valid number, else as typed."""
+    if not quote.phone_e164:
+        return f'{quote.phone_raw} (as typed, not recognised)' if quote.phone_raw else ''
+    try:
+        number = phonenumbers.parse(quote.phone_e164)
+    except phonenumbers.NumberParseException:
+        return quote.phone_e164
+    return phonenumbers.format_number(number, phonenumbers.PhoneNumberFormat.INTERNATIONAL)
+
+
+def phone_href(quote: QuoteSubmission) -> str:
+    """`tel:+12025550147`; the typed digits when the number is not recognised; '' without digits."""
+    number = quote.phone_e164 or re.sub(r'[^0-9+]', '', quote.phone_raw or '')
+    return f'tel:{number}' if re.search(r'[0-9]', number) else ''
+
+
 def staff_links(quote: QuoteSubmission) -> list[dict]:
     """Zoho record (or why it is missing), service records already made, decisions waiting, the admin."""
     links = []
@@ -110,7 +165,8 @@ def send_staff_email(quote: QuoteSubmission) -> None:
     if not _claim(quote, 'staff'):
         return
     recipients = staff_recipients(quote)
-    context = {'first_lines': staff_first_lines(quote), 'receipt': receipt_text(quote), 'links': staff_links(quote)}
+    context = {'first_lines': staff_first_lines(quote), 'facts': staff_facts(quote), 'links': staff_links(quote),
+               'receipt': receipt_text(quote)}
     message = EmailMultiAlternatives(
         subject=staff_subject(quote),
         body=render_to_string('quotes/emails/staff.txt', context),
