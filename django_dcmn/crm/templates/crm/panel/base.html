@@ -4,7 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
-    <meta name="referrer" content="no-referrer">
+    {# Not `no-referrer`: with it Chrome posts our own forms with `Origin: null` and the CSRF check answers 403. #}
+    <meta name="referrer" content="same-origin">
     <title>{% block title %}Add service{% endblock %} — DCMN</title>
     <style>
         body { margin: 0; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; background: #f3f6fb; color: #0f1f3d; font-size: 14px; }

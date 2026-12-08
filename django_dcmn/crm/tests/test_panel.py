@@ -150,6 +150,20 @@ class ActTests(PanelTestCase):
 
         self.assertEqual((refused.status_code, accepted.status_code), (403, 200))
 
+    def test_csrf_holds_for_a_browser(self):
+        """Chrome posts `Origin: null` from a `no-referrer` page and Django refuses it, token or not."""
+        client = Client(enforce_csrf_checks=True)
+        page = self.open_panel(client)
+        self.assertContains(page, '<meta name="referrer" content="same-origin">')
+        self.assertNotContains(page, 'content="no-referrer"')
+        data = {'op': 'preview:apostille', 'initials': 'VL', 'panel_ref': self.panel_ref,
+                'csrfmiddlewaretoken': client.cookies[settings.CSRF_COOKIE_NAME].value}
+
+        from_null = client.post(self.act_url, data, headers={'origin': 'null'})
+        from_own_page = client.post(self.act_url, data, headers={'origin': 'http://testserver'})
+
+        self.assertEqual((from_null.status_code, from_own_page.status_code), (403, 200))
+
     def test_initials_required(self):
         self.open_panel()
 
