@@ -148,10 +148,19 @@ class ValuesTests(RegistryTestCase):
         option = next(o for o in raw['pick_list_values']
                       if o['display_value'] == 'FINGERPRINT LEADS FROM GET QUOTE PIPELINE')
         self.assertNotEqual(option['actual_value'], option['display_value'])   # the live dump: they differ
-        for key in ('fbi', 'fingerprinting'):
-            with self.subTest(service=key):
-                payload = build(REGISTRY[key], make_facts(), source_kind='quote', key=f'dcmn:qr:1:{key}')
-                self.assertEqual(payload['Fingerprint_Stage'], option['display_value'])
+        payload = build(REGISTRY['fingerprinting'], make_facts(), source_kind='quote', key='dcmn:qr:1:fingerprinting')
+        self.assertEqual(payload['Fingerprint_Stage'], option['display_value'])
+
+    def test_fbi_check_is_a_deal_in_the_standard_pipeline(self):
+        """An FBI background check goes to Deals ("FBI Background Checks"), never to Fingerprint Services."""
+        spec = REGISTRY['fbi']
+        self.assertEqual((spec.module, spec.module_label), ('Deals', 'FBI Background Checks'))
+        payload = build(spec, make_facts(), source_kind='quote', key='dcmn:qr:1:fbi')
+        self.assertEqual(payload['Stage'], 'FROM APOSTILLE REQUEST')
+        self.assertEqual(payload['Pipeline'], 'Standard (Standard)')
+        self.assertIn('Deal_Name', payload)
+        self.assertFalse({'Fingerprint_Stage', 'Fingerprint_Service_Type', 'Apostille_Needed', 'Appointment_Type',
+                          'Number_of_Cards', 'Name'} & set(payload))
 
 
 class EnumCoverageTests(RegistryTestCase):
@@ -204,11 +213,12 @@ class DeadMappingTests(RegistryTestCase):
         facts = make_facts(people=2, count=3, zip='20001', office='arlington',
                            line={'answers': {'office': 'arlington', 'where': 'mobile'}})
         facts.client['address'] = '1 Example Street NW'
-        for key in ('fbi', 'fingerprinting'):
-            with self.subTest(service=key):
-                payload = build(REGISTRY[key], facts, source_kind='quote', key=f'dcmn:qr:1:{key}')
-                self.assertNotIn('Service_Address_for_mobile', payload)
-                self.assertFalse({'Address', 'Client_Address', 'Client_Address_Location'} & set(payload))
+        payload = build(REGISTRY['fingerprinting'], facts, source_kind='quote', key='dcmn:qr:1:fingerprinting')
+        self.assertNotIn('Service_Address_for_mobile', payload)
+        self.assertFalse({'Address', 'Client_Address', 'Client_Address_Location'} & set(payload))
+        fbi = build(REGISTRY['fbi'], facts, source_kind='quote', key='dcmn:qr:1:fbi')
+        self.assertEqual(fbi['Address'], '1 Example Street NW')   # the Deals client address field
+        self.assertNotIn('Number_of_Cards', fbi)
         for key in ('mobile-notary', 'office-notary', 'ron', 'notary'):
             with self.subTest(service=key):
                 payload = build(REGISTRY[key], facts, source_kind='quote', key=f'dcmn:qr:1:{key}')

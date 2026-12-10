@@ -47,7 +47,7 @@ SERVICE_TARGET_MODULES = {
     'apostille': 'Apostille_Services',
     'embassy': 'Embassy_Legalization',
     'translation': 'Translation_Services',
-    'fbi': 'FINGERPRINT_SERVICES',
+    'fbi': 'Deals',
     'fingerprinting': 'FINGERPRINT_SERVICES',
     'mobile-notary': 'Notary_Services',
     'office-notary': 'Notary_Services',

@@ -65,7 +65,7 @@ MODULE_LABELS: dict[str, str] = {
     'Notary_Services': 'Notary Services',
     'I_9_Verification': 'I-9 Verification',
     'Triple_Seal_Apostilles': 'Triple Seal Apostilles',
-    'Deals': 'Deals',
+    'Deals': 'FBI Background Checks',   # the Zoho menu label of Deals
     'Leads': 'Leads',
 }
 
@@ -140,8 +140,7 @@ EMBASSY_DOC_TYPES = {'personal': 'Personal documents', 'corporate': 'Company doc
                      'both': 'Personal and company documents', 'unsure': 'Not sure'}
 TRANSLATION_TYPES = {'certified_digital': 'Digital Certified', 'notarized_wet': 'Certified Notarized',
                      'traduccion_jurada': OMIT, 'unsure': OMIT}
-YES_NO = {'yes': 'YES', 'no': 'NO', 'unsure': OMIT}
-FBI_APPOINTMENT = {'dc': 'Office', 'arlington': 'Office', 'mobile': 'Mobile', 'unsure': OMIT}
+FBI_WHERE = ('dc', 'arlington', 'mobile', 'unsure')
 FBI_OFFICES = {'dc': 'Office: Washington, DC', 'arlington': 'Office: Arlington, VA'}
 FINGERPRINT_TYPES = {'livescan': 'FBI Live Scan', 'fd258': 'FD-258 Card', 'atf': 'ATF', 'fdle': 'FDLE',
                      'unsure': OMIT}
@@ -171,8 +170,9 @@ ENUM_RENDERING: dict[tuple[str, str], dict[str, tuple]] = {
     ('embassy', 'kind'): {v: ('field', 'Document_Type', label) for v, label in EMBASSY_DOC_TYPES.items()},
     ('embassy', 'doc_from_apostille'): {v: SUMMARY for v in c.APOSTILLE_DOCS},
     ('translation', 'kind'): _enum_map('Translation_Type', TRANSLATION_TYPES, 'Translation type comment line'),
-    ('fbi', 'apostille'): _enum_map('Apostille_Needed', YES_NO, 'apostille needed: not sure (summary)'),
-    ('fbi', 'where'): _enum_map('Appointment_Type', FBI_APPOINTMENT, 'where: not sure (summary)'),
+    # FBI checks are Deals records ("FBI Background Checks"), which have no apostille or appointment field.
+    ('fbi', 'apostille'): {v: SUMMARY for v in c.YES_NO_UNSURE},
+    ('fbi', 'where'): {v: SUMMARY for v in FBI_WHERE},
     ('fingerprinting', 'type'): _enum_map('Fingerprint_Service_Type', FINGERPRINT_TYPES, 'type: not sure (summary)'),
     ('fingerprinting', 'where'): _enum_map('Appointment_Type', FINGERPRINT_APPOINTMENT, 'where: not sure (summary)'),
     ('mobile-notary', 'doc'): {v: ('field', 'Document_Type', label)
@@ -259,17 +259,6 @@ def _translation_notes(facts: 'Facts') -> list[str]:
         label = c.ANSWER_LABELS[('translation', 'kind')][kind]
         return [f'Translation type: {label} (no Zoho option)']
     return []
-
-
-def _fbi_typed(facts: 'Facts') -> dict:
-    answers, fields = _answers(facts), {}
-    if YES_NO.get(answers.get('apostille')):
-        fields['Apostille_Needed'] = YES_NO[answers['apostille']]
-    if FBI_APPOINTMENT.get(answers.get('where')):
-        fields['Appointment_Type'] = FBI_APPOINTMENT[answers['where']]
-    if facts.typed.get('people'):
-        fields['Number_of_Cards'] = int(facts.typed['people'])
-    return fields
 
 
 def _fbi_notes(facts: 'Facts') -> list[str]:
@@ -359,6 +348,9 @@ NOTARY_STAGE = _same('NOTARY LEADS FROM GET QUOTE PIPELINE')
 FINGERPRINT_CLIENT = ClientFields(None, ('Email',), 'Phone', None, 'Client_Comment')
 FINGERPRINT_STAGE = _same('FINGERPRINT LEADS FROM GET QUOTE PIPELINE')
 TRIPLE_SEAL_STAGE = 'TRIPLE SEAL ORDERS FROM APOSTILLE'
+# Deals ("FBI Background Checks") has no "…FROM GET QUOTE PIPELINE" stage; requests start here (Standard pipeline).
+FBI_DEAL_STAGE = 'FROM APOSTILLE REQUEST'
+DEAL_CLIENT = ClientFields('Name1', ('Email_1',), 'Phone', 'Address', 'Client_Comment')
 
 
 def _notary(key: str, label: str, requesting: str | None, *, address: bool = False, typed=_notary_typed,
@@ -421,15 +413,12 @@ REGISTRY: dict[str, ServiceSpec] = {spec.key: spec for spec in (
         notes=_translation_notes,
     ),
     ServiceSpec(
-        key='fbi', label='FBI Background Check', module='FINGERPRINT_SERVICES', tab=TABS['FINGERPRINT_SERVICES'],
-        stage_field='Fingerprint_Stage', stage_by_source=FINGERPRINT_STAGE, client=FINGERPRINT_CLIENT,
-        contact_lookup='Client_Name',
-        constants={'Fingerprint_Service_Type': 'FBI Live Scan', 'Fingerprint_Purpose': 'Background Check'},
-        typed=_fbi_typed, tid_service=None, intake=True, blocking=_blocking('Fingerprint_Stage'),
-        copy_label='Fingerprinting Services', attribution=False,
-        typed_fields={'Apostille_Needed': PICKLIST, 'Appointment_Type': PICKLIST, 'Number_of_Cards': INTEGER,
-                      'Fingerprint_Service_Type': PICKLIST, 'Fingerprint_Purpose': PICKLIST},
-        typed_values={'Apostille_Needed': ('YES', 'NO'), 'Appointment_Type': ('Office', 'Mobile')},
+        key='fbi', label='FBI Background Check', module='Deals', tab=TABS['Deals'], stage_field='Stage',
+        stage_by_source=_same(FBI_DEAL_STAGE), client=DEAL_CLIENT, contact_lookup='Client_Contact',
+        constants={'Pipeline': 'Standard (Standard)'}, typed=_deal_typed, tid_service=None, intake=True,
+        blocking=_blocking('Stage', 'Deal_Name'), copy_label=None, name_field='Deal_Name',
+        typed_fields={'Pipeline': PICKLIST, 'Translated_Language': PICKLIST, **TRANSLATION_ADDON_FIELDS},
+        typed_values={'Translation_Required': (TRANSLATION_REQUIRED_YES,), 'Translated_Language': DEAL_LANGUAGES},
         notes=_fbi_notes,
     ),
     ServiceSpec(
@@ -464,7 +453,7 @@ REGISTRY: dict[str, ServiceSpec] = {spec.key: spec for spec in (
     ),
     ServiceSpec(
         key='fbi-apostille-deal', label='FBI Apostille', module='Deals', tab=TABS['Deals'], stage_field='Stage',
-        stage_by_source=_same('FROM APOSTILLE REQUEST'),
+        stage_by_source=_same(FBI_DEAL_STAGE),
         client=ClientFields('Name1', ('Email_1',), 'Phone', None, ''),
         contact_lookup='Client_Contact', constants={'Pipeline': 'Standard (Standard)'}, typed=_deal_typed,
         tid_service='fbi_apostille', intake=False, blocking=_blocking('Stage', 'Deal_Name'), copy_label=None,

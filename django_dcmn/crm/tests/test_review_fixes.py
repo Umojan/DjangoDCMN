@@ -102,9 +102,9 @@ class CopyClaimTests(EngineTestCase):
     """correctness-4: two links of one module running together cannot both adopt one workflow copy."""
 
     def test_parallel_links_cannot_adopt_the_same_copy(self):
-        quote = saved_quote('svc_fbi')
-        copy = self.crm.add('FINGERPRINT_SERVICES', Name='Fingerprinting Services')
-        first, second = make_link(quote, 'fbi'), make_link(quote, 'fingerprinting')
+        quote = saved_quote('svc_mobile-notary')
+        copy = self.crm.add('Notary_Services', Name='Notary Service')
+        first, second = make_link(quote, 'mobile-notary'), make_link(quote, 'notary')
 
         # Both read the timeline before either saved: each sees the same free copy.
         with patch('crm.engine.adoption.find_existing',
@@ -117,7 +117,7 @@ class CopyClaimTests(EngineTestCase):
         second.refresh_from_db()
         self.assertEqual(first.target_record_id, copy['id'])
         self.assertNotEqual(second.target_record_id, copy['id'])
-        self.assertEqual(len(self.creates('FINGERPRINT_SERVICES')), 1)
+        self.assertEqual(len(self.creates('Notary_Services')), 1)
 
 
 class WritebackMergeTests(EngineTestCase):
