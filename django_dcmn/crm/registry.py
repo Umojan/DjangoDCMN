@@ -31,7 +31,10 @@ NOTARY_KEYS = ('mobile-notary', 'office-notary', 'ron')
 ALIASES: dict[str, tuple[str, ...]] = {'notary': NOTARY_KEYS}
 
 # Derived from the live stage lists of fields_*.json; must match none of the intake values (test_registry).
-CLOSED_STAGE_PATTERN = re.compile(r'(?i)lost|cancel|reject|complet|useles|no review|send review|delivered|shipping')
+CLOSED_STAGE_PATTERN = re.compile(r'(?i)lost|cancel|reject|complet|useles|no review|send review|delivered|shipping'
+                                  # the closed stages of Deals ("FBI Background Checks")
+                                  r'|documents dropped off|ups label has been generated|delivery and reviews'
+                                  r'|from phone calls')
 AUTOMATED_MARK = 'AUTOMATED - BY CRM'
 
 # The workflow rules that copy a GAQL record into a service module [F1 §1.1].
@@ -348,7 +351,9 @@ NOTARY_STAGE = _same('NOTARY LEADS FROM GET QUOTE PIPELINE')
 FINGERPRINT_CLIENT = ClientFields(None, ('Email',), 'Phone', None, 'Client_Comment')
 FINGERPRINT_STAGE = _same('FINGERPRINT LEADS FROM GET QUOTE PIPELINE')
 TRIPLE_SEAL_STAGE = 'TRIPLE SEAL ORDERS FROM APOSTILLE'
-# Deals ("FBI Background Checks") has no "…FROM GET QUOTE PIPELINE" stage; requests start here (Standard pipeline).
+# Deals ("FBI Background Checks"), Standard pipeline: FBI checks from a quote start in their own stage (added in
+# Zoho 2026-12-11); an FBI apostille made by a button starts in FROM APOSTILLE REQUEST.
+FBI_QUOTE_STAGE = 'FBI LEADS FROM GET QUOTE PIPELINE'
 FBI_DEAL_STAGE = 'FROM APOSTILLE REQUEST'
 DEAL_CLIENT = ClientFields('Name1', ('Email_1',), 'Phone', 'Address', 'Client_Comment')
 
@@ -414,7 +419,7 @@ REGISTRY: dict[str, ServiceSpec] = {spec.key: spec for spec in (
     ),
     ServiceSpec(
         key='fbi', label='FBI Background Check', module='Deals', tab=TABS['Deals'], stage_field='Stage',
-        stage_by_source=_same(FBI_DEAL_STAGE), client=DEAL_CLIENT, contact_lookup='Client_Contact',
+        stage_by_source=_same(FBI_QUOTE_STAGE), client=DEAL_CLIENT, contact_lookup='Client_Contact',
         constants={'Pipeline': 'Standard (Standard)'}, typed=_deal_typed, tid_service=None, intake=True,
         blocking=_blocking('Stage', 'Deal_Name'), copy_label=None, name_field='Deal_Name',
         typed_fields={'Pipeline': PICKLIST, 'Translated_Language': PICKLIST, **TRANSLATION_ADDON_FIELDS},

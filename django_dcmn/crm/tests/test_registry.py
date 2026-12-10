@@ -156,11 +156,27 @@ class ValuesTests(RegistryTestCase):
         spec = REGISTRY['fbi']
         self.assertEqual((spec.module, spec.module_label), ('Deals', 'FBI Background Checks'))
         payload = build(spec, make_facts(), source_kind='quote', key='dcmn:qr:1:fbi')
-        self.assertEqual(payload['Stage'], 'FROM APOSTILLE REQUEST')
+        self.assertEqual(payload['Stage'], 'FBI LEADS FROM GET QUOTE PIPELINE')
         self.assertEqual(payload['Pipeline'], 'Standard (Standard)')
         self.assertIn('Deal_Name', payload)
         self.assertFalse({'Fingerprint_Stage', 'Fingerprint_Service_Type', 'Apostille_Needed', 'Appointment_Type',
                           'Number_of_Cards', 'Name'} & set(payload))
+
+
+class DealsClosedStageTests(RegistryTestCase):
+    def test_closed_deals_stages_are_closed_and_open_ones_are_not(self):
+        closed = ('UPS label has been generated (Automation Email)', 'Documents Dropped Off at UPS Store or Client’s Address',
+                  'Delivery and Reviews', 'Apostille Requests ( FROM PHONE CALLS)', 'Fully Refunded ( Cancelled orders)',
+                  'Send Review (Happy Clients) (Automation Emails)', 'No Review ( Unhappy Client)',
+                  'Useless Leads ( Wrong Numbers, Blogers, etc)')
+        still_open = ('FBI LEADS FROM GET QUOTE PIPELINE', 'FROM APOSTILLE REQUEST', 'Order Received', 'Pending Submission',
+                      'No Label / Not Yet Dropped off', 'Phone Call Received', 'Under Translation', 'UPS/FedEX/DHL drop off')
+        for stage in closed:
+            with self.subTest(stage=stage):
+                self.assertTrue(CLOSED_STAGE_PATTERN.search(stage))
+        for stage in still_open:
+            with self.subTest(stage=stage):
+                self.assertFalse(CLOSED_STAGE_PATTERN.search(stage))
 
 
 class EnumCoverageTests(RegistryTestCase):

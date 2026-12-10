@@ -28,7 +28,8 @@ EMAIL_MAX = 100
 TEXT_MAX = 255
 LANGUAGE = {'en': 'English', 'es': 'Spanish'}
 
-# Document_Type of the primary line (text 255), by service and answer.
+# Document_Type lists every line of the quote (text 255): `Mobile Notary: Power of attorney; Apostille: …`.
+DOC_SEPARATOR = '; '
 EMBASSY_DOC_TYPES = {
     'personal': 'Personal documents', 'corporate': 'Company documents',
     'both': 'Personal and company documents', 'unsure': 'Not sure',
@@ -78,8 +79,7 @@ def build_gaql_record(quote: QuoteSubmission, *, subform: bool = False) -> dict:
         record['Name_of_Client'] = {'id': quote.zoho_contact_id}
     if quote.zoho_attribution_id:
         record['Attribution_Record'] = {'id': quote.zoho_attribution_id}
-    if primary is not None:
-        record.update(_primary_fields(primary))
+    record.update(_document_fields(lines, primary))
     location = client_location(quote)
     if location:
         record['Client_Address_Location'] = location   # the client's own address wins over the notary ZIP
@@ -111,30 +111,69 @@ def client_location(quote: QuoteSubmission) -> str:
     return geo.location_text(quote.address, quote.zip_code)[:TEXT_MAX]
 
 
-def _primary_fields(line: QuoteLine) -> dict:
-    """Number_Of_Documents, Document_Type, Country_of_Use (only if answered) and the mobile-notary ZIP."""
-    answers = line.answers or {}
+def _document_fields(lines: list[QuoteLine], primary: QuoteLine | None) -> dict:
+    """Document_Type (every line), Country_of_Use and Number_Of_Documents (apostille and embassy lines, only if
+    answered) and the mobile-notary ZIP."""
     fields: dict = {}
-    if line.service_key in ('apostille', 'embassy') and isinstance(answers.get('count'), int):
-        fields['Number_Of_Documents'] = answers['count']   # never a default 1 [04 R4]
-    doc = _document_type(line.service_key, answers)
-    if doc:
-        fields['Document_Type'] = doc[:TEXT_MAX]
-    if line.service_key in ('apostille', 'embassy') and answers.get('country'):
-        fields['Country_of_Use'] = c.country_name(answers['country'])[:TEXT_MAX]
-    if line.service_key == 'mobile-notary' and answers.get('zip'):
+    docs = documents_text(lines)
+    if docs:
+        fields['Document_Type'] = docs
+    legal = [line for line in lines if line.service_key in ('apostille', 'embassy')]
+    if primary in legal:
+        legal.remove(primary)
+        legal.insert(0, primary)
+    count = next((line.answers['count'] for line in legal if isinstance((line.answers or {}).get('count'), int)), None)
+    if count is not None:
+        fields['Number_Of_Documents'] = count   # never a default 1 [04 R4]
+    countries = [(c.SERVICE_DISPLAY[line.service_key], c.country_name(line.answers['country']))
+                 for line in legal if (line.answers or {}).get('country')]
+    if len({country for _, country in countries}) == 1:
+        fields['Country_of_Use'] = countries[0][1][:TEXT_MAX]
+    elif countries:
+        fields['Country_of_Use'] = _join([f'{name}: {country}' for name, country in countries])
+    zip_line = next((line for line in lines if line.service_key == 'mobile-notary' and (line.answers or {}).get('zip')),
+                    None)
+    if zip_line is not None:
         # Pages before the contact address sent only this ZIP; build_gaql_record replaces it with the contact's.
-        fields['Client_Address_Location'] = f'ZIP {answers["zip"]}'
+        fields['Client_Address_Location'] = f'ZIP {zip_line.answers["zip"]}'
     return fields
 
 
-def _document_type(service: str, answers: dict) -> str:
+def documents_text(lines: list[QuoteLine]) -> str:
+    """`Mobile Notary: Power of attorney; Apostille: Birth, marriage or death; I-9 Verification` (≤255)."""
+    parts = []
+    for line in lines:
+        name = c.SERVICE_DISPLAY.get(line.service_key, line.service_key)
+        detail = _line_detail(line.service_key, line.answers or {})
+        parts.append(f'{name}: {detail}' if detail else name)
+    return _join(parts)
+
+
+def _join(parts: list[str]) -> str:
+    """The parts joined by `; `, cut at a part boundary with `…` when longer than the text field."""
+    text = DOC_SEPARATOR.join(parts)
+    if len(text) <= TEXT_MAX:
+        return text
+    kept = []
+    for part in parts:
+        if len(DOC_SEPARATOR.join(kept + [part])) + len(DOC_SEPARATOR) + 1 > TEXT_MAX:
+            break
+        kept.append(part)
+    return (DOC_SEPARATOR.join(kept) + DOC_SEPARATOR + '…') if kept else text[:TEXT_MAX - 1] + '…'
+
+
+def _line_detail(service: str, answers: dict) -> str:
+    """The document (or the closest detail) the client gave for one line; '' when none."""
     if service == 'apostille' and answers.get('doc'):
         return c.APOSTILLE_DOC_LABELS.get(answers['doc'], '')
     if service == 'embassy' and answers.get('kind'):
         return EMBASSY_DOC_TYPES.get(answers['kind'], '')
     if service in NOTARY_SERVICES and answers.get('doc'):
         return c.ANSWER_LABELS[(service, 'doc')].get(answers['doc'], '')
+    if service == 'translation' and answers.get('from') and answers.get('to'):
+        return f'{c.language_name(answers["from"])} → {c.language_name(answers["to"])}'
+    if service == 'fingerprinting' and answers.get('type'):
+        return c.ANSWER_LABELS[('fingerprinting', 'type')].get(answers['type'], '')
     return ''
 
 

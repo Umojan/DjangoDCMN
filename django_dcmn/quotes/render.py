@@ -530,7 +530,8 @@ def line_status(service_key: str, link: 'ServiceLink | None') -> str:
 
 
 def _module(link: 'ServiceLink') -> str:
-    return (link.target_module or 'Zoho').replace('_', ' ')
+    from crm.registry import MODULE_LABELS   # local: crm.registry imports quotes.contract
+    return MODULE_LABELS.get(link.target_module, (link.target_module or 'Zoho').replace('_', ' '))
 
 
 def _day(moment: datetime | None) -> str:

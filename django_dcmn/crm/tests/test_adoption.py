@@ -272,6 +272,25 @@ class CandidateTests(AdoptionTestCase):
                          [(recent['id'], 'same_client', 'Initial Contact Made - SEND BY GMAIL')])
         self.assertEqual(found.items[0]['url'], REGISTRY['apostille'].url(recent['id']))
 
+    def test_fbi_check_ignores_fbi_apostille_orders_but_not_another_fbi_check(self):
+        self.quote = saved_quote('svc_fbi')
+        now = timezone.now()
+        for key, stage in (('dcmn:fbi:4538', 'Order Received'), (f'dcmn:qr:{self.quote.pk}:fbi-apostille-deal',
+                                                                'FROM APOSTILLE REQUEST'),
+                           ('dcmn:fbi:4539', 'Documents Dropped Off at UPS Store or Client’s Address')):
+            self.crm.add('Deals', Deal_Name='FBI apostille order', Email_1=self.quote.email, Stage=stage,
+                         External_Order_Key=key, Created_Time=iso(now - timedelta(days=5)))
+        self.gaql_timeline([])
+        link = self.link('fbi')
+
+        self.assertIsNone(self.find(link, service='fbi'))
+
+        check = self.crm.add('Deals', Deal_Name='FBI Background Check · earlier quote', Email_1=self.quote.email,
+                             Stage='FBI LEADS FROM GET QUOTE PIPELINE', External_Order_Key='dcmn:qr:1:fbi',
+                             Created_Time=iso(now - timedelta(days=3)))
+        found = self.find(link, service='fbi')
+        self.assertEqual([(c['id'], c['match']) for c in found.items], [(check['id'], 'same_client')])
+
     def test_closed_record_ignored(self):
         now = timezone.now()
         for stage in ('Cancelled', 'Client Lost ❌ (silent or chose another provider)',

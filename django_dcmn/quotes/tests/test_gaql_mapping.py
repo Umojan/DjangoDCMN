@@ -81,8 +81,33 @@ class PayloadTests(PipelineTestCase):
         record = gaql.build_gaql_record(v5_quote(body))
 
         self.assertNotIn('Number_Of_Documents', record)
-        self.assertEqual(record['Document_Type'], 'FBI background check')
+        self.assertEqual(record['Document_Type'], 'Apostille: FBI background check; Translation: English → Spanish')
         self.assertNotIn('1 document', record['Quote_Lines_Text'])
+
+    def test_document_type_lists_every_service(self):
+        """Document_Type names every requested service with its document, not only the first one."""
+        body = make_body()
+        body['services'] = [
+            {'service': 'mobile-notary', 'position': 1, 'source': 'user', 'answers': {'doc': 'poa'}},
+            {'service': 'apostille', 'position': 2, 'source': 'user',
+             'answers': {'doc': 'vital', 'country': 'IT', 'count': 2}},
+            {'service': 'embassy', 'position': 3, 'source': 'user', 'answers': {'kind': 'personal', 'country': 'AE'}},
+            {'service': 'fbi', 'position': 4, 'source': 'user', 'answers': {}},
+            {'service': 'i9', 'position': 5, 'source': 'user', 'answers': {}},
+        ]
+        record = gaql.build_gaql_record(v5_quote(body))
+        self.assertEqual(record['Document_Type'],
+                         'Mobile Notary: Power of attorney; Apostille: Birth, marriage or death; '
+                         'Embassy Legalization: Personal documents; FBI Background Check; I-9 Verification')
+        self.assertEqual(record['Number_Of_Documents'], 2)
+        self.assertEqual(record['Country_of_Use'], 'Apostille: Italy; Embassy Legalization: United Arab Emirates')
+
+    def test_document_type_cut_at_a_service_boundary(self):
+        lines = [type('L', (), {'service_key': 'other', 'answers': {}})() for _ in range(40)]
+        text = gaql.documents_text(lines)
+        self.assertLessEqual(len(text), 255)
+        self.assertTrue(text.endswith('; …'))
+        self.assertTrue(all(part == 'Other / Not Sure' for part in text.split('; ')[:-1]))
 
     def test_lengths_respected(self):
         long_email = f'{"m" * 95}@example.com'

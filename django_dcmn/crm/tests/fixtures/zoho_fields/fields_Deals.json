@@ -1130,6 +1130,25 @@
      "api_name": "Closed Lost",
      "id": "6686316000014688033"
     }
+   },
+   {
+    "display_value": "FBI LEADS FROM GET QUOTE PIPELINE",
+    "sequence_number": 26,
+    "deal_category": "Open",
+    "reference_value": "FBI LEADS FROM GET QUOTE PIPELINE",
+    "colour_code": "#5d4ffb",
+    "probability": 10,
+    "forecast_category": {
+     "name": "Pipeline",
+     "id": "6686316000000006787"
+    },
+    "actual_value": "FBI LEADS FROM GET QUOTE PIPELINE",
+    "id": "6686316000034690058",
+    "forecast_type": "Open",
+    "record_category_value": {
+     "api_name": "Open",
+     "id": "6686316000014688031"
+    }
    }
   ],
   "system_mandatory": true,

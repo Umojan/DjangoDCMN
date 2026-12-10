@@ -190,6 +190,12 @@ def _phone_lead_candidates(link, spec: ServiceSpec, source, budget: Budget, crea
     return items
 
 
+def _not_an_fbi_check(spec: ServiceSpec, record: dict) -> bool:
+    """Deals also holds FBI apostille orders (`dcmn:fbi:<order>`, `…:fbi-apostille-deal`): not duplicates of a check."""
+    key = str(record.get(KEY_FIELD) or '')
+    return spec.key == 'fbi' and key.startswith('dcmn:') and key.split('#', 1)[0].rsplit(':', 1)[-1] != 'fbi'
+
+
 def _is_open_recent(spec: ServiceSpec, record: dict, created_name: str) -> bool:
     if CLOSED_STAGE_PATTERN.search(str(record.get(spec.stage_field) or '')):
         return False
@@ -211,7 +217,8 @@ def candidates_for(link, spec: ServiceSpec, facts: Facts, source, budget: Budget
             continue
         if record.get(spec.stage_field) == PHONE_CALL_RECEIVED:
             items.append(_candidate(spec, record, 'phone_lead', created_name))
-        elif record_id not in linked and _is_open_recent(spec, record, created_name):
+        elif record_id not in linked and not _not_an_fbi_check(spec, record) \
+                and _is_open_recent(spec, record, created_name):
             items.append(_candidate(spec, record, 'same_client', created_name))
         seen.add(record_id)
     return items
