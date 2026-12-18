@@ -605,6 +605,10 @@ def send_tracking_email_task(self, tid: str, stage_code: str):
         email_message.content_subtype = 'html'
         email_message.send(fail_silently=False)
         logger.info(f"✅ Tracking email sent to {email} for TID {tid}, stage: {stage_code}")
+        if stage_code == 'created':
+            # Read by orders.views.tracking.earlier_created_email: one "Order Received" per client and service.
+            from django.utils import timezone
+            Track.objects.filter(pk=track.pk).update(data={**data, 'created_email_at': timezone.now().isoformat()})
     except Exception as e:
         retry_num = self.request.retries
         max_retries = self.max_retries
