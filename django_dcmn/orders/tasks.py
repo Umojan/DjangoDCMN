@@ -606,7 +606,7 @@ def send_tracking_email_task(self, tid: str, stage_code: str):
         email_message.send(fail_silently=False)
         logger.info(f"✅ Tracking email sent to {email} for TID {tid}, stage: {stage_code}")
         if stage_code == 'created':
-            # Read by orders.views.tracking.earlier_created_email: one "Order Received" per client and service.
+            # Read by orders.created_email.earlier_created_email: one "Order Received" per client and service.
             from django.utils import timezone
             Track.objects.filter(pk=track.pk).update(data={**data, 'created_email_at': timezone.now().isoformat()})
     except Exception as e:
@@ -614,3 +614,48 @@ def send_tracking_email_task(self, tid: str, stage_code: str):
         max_retries = self.max_retries
         logger.warning(f"⚠️ Failed to send tracking email for TID {tid} (attempt {retry_num + 1}/{max_retries + 1}): {e}")
         raise  # Re-raise to trigger Celery retry
+
+
+STAGE_READ_RETRIES = 2
+
+
+@shared_task(bind=True, max_retries=STAGE_READ_RETRIES, default_retry_delay=20)
+def send_created_email_task(self, tid: str, zoho_module: str = '', record_id: str = '', stage: str | None = None):
+    """Send the "Order Received" (`created`) email of a new TID, or hold it (see orders.created_email).
+
+    `stage` is the CRM stage when the caller knows it; otherwise it is read from the Zoho record
+    (`zoho_module` is the API name). A record that cannot be read is treated as an order, as before.
+    """
+    from .constants import ZOHO_MODULE_MAP
+    from .created_email import (HELD_MARKER, NO_STAGE, earlier_created_email, is_lead_stage, mark,
+                                record_stage)
+
+    track = Track.objects.filter(tid=tid).first()
+    if track is None:
+        return 'no-track'
+    if any((track.data or {}).get(k) for k in ('created_email_at', 'created_email_queued_at')):
+        return 'already-sent'
+
+    if stage is None and zoho_module and record_id:
+        api_module = ZOHO_MODULE_MAP.get(zoho_module, zoho_module)
+        try:
+            stage = record_stage(api_module, record_id)
+        except Exception as exc:
+            if self.request.retries < self.max_retries:
+                raise self.retry(exc=exc)
+            logger.warning(f"[CreatedEmail] TID={tid}: stage of {api_module}/{record_id} unreadable ({exc}), sending")
+
+    if stage is not None and is_lead_stage(stage):
+        mark(track, **{HELD_MARKER: stage or NO_STAGE})
+        logger.info(f"[CreatedEmail] TID={tid}: no 'created' email, lead stage {stage or NO_STAGE!r}")
+        return 'held'
+
+    earlier = earlier_created_email(track)
+    if earlier is not None:
+        mark(track, created_email_skipped_for=earlier.tid)
+        logger.info(f"[CreatedEmail] TID={tid}: no 'created' email, the client already has one for {earlier.tid}")
+        return 'duplicate'
+
+    mark(track, created_email_queued_at=timezone.now().isoformat())
+    send_tracking_email_task.delay(tid, 'created')
+    return 'queued'

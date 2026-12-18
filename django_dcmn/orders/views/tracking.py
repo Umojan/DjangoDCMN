@@ -1,10 +1,7 @@
 # orders/views/tracking.py
 """Tracking views for CRM integration and public access."""
 
-from datetime import timedelta
-
 from django.shortcuts import get_object_or_404
-from django.utils import timezone
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny
@@ -13,34 +10,12 @@ from ..models import Track
 from ..serializers import TrackSerializer, PublicTrackSerializer
 from ..constants import STAGE_DEFS, CRM_STAGE_MAP, ZOHO_MODULE_MAP
 from ..utils import generate_tid, public_name, check_zoho_webhook_token
-from ..tasks import write_tracking_id_to_zoho_task, send_tracking_email_task
+from ..tasks import write_tracking_id_to_zoho_task, send_tracking_email_task, send_created_email_task
+from ..created_email import held_email_due
 
 import logging
 
 logger = logging.getLogger(__name__)
-
-# A Zoho record made by a workflow rule that fires again on every edit (FEDERAL APOSTILLE, the GET A QUOTE
-# copy rules) arrives here as a second "create TID". It still gets its TID, but the client, who already has an
-# "Order Received" email for the same service, gets no second one.
-CREATED_EMAIL_DEDUP_WINDOW = timedelta(days=7)
-CREATED_EMAIL_MARKERS = ('created_email_at', 'created_email_queued_at')
-
-
-def earlier_created_email(track: Track) -> Track | None:
-    """Another Track of the same client (email) and service, made in the last 7 days, that already sent or queued
-    its "Order Received" email; None when there is none or the track has no email."""
-    email = str((track.data or {}).get('email') or '').strip()
-    if not email or not track.service:
-        return None
-    since = timezone.now() - CREATED_EMAIL_DEDUP_WINDOW
-    others = (Track.objects.filter(service=track.service, created_at__gte=since, data__email__iexact=email)
-              .exclude(pk=track.pk).order_by('created_at'))
-    return next((other for other in others if any((other.data or {}).get(k) for k in CREATED_EMAIL_MARKERS)), None)
-
-
-def _mark(track: Track, **values) -> None:
-    track.data = {**(track.data or {}), **values}
-    track.save(update_fields=['data'])
 
 
 class CreateTidFromCrmView(APIView):
@@ -135,15 +110,9 @@ class CreateTidFromCrmView(APIView):
                 api_module_name = ZOHO_MODULE_MAP.get(zoho_module, zoho_module)
                 write_tracking_id_to_zoho_task.delay(api_module_name, zoho_record_id, tid)
 
-        # Send welcome email, once per client and service (see CREATED_EMAIL_DEDUP_WINDOW)
+        # "Order Received": only for a record created as an order, once per client and service (orders.created_email)
         try:
-            earlier = earlier_created_email(track)
-            if earlier is not None:
-                logger.info(f"[CreateTID] TID={tid}: no 'created' email, the client already has one for {earlier.tid}")
-                _mark(track, created_email_skipped_for=earlier.tid)
-            else:
-                _mark(track, created_email_queued_at=timezone.now().isoformat())
-                send_tracking_email_task.delay(tid, 'created')
+            send_created_email_task.delay(tid, zoho_module or '', zoho_record_id or '')
         except Exception:
             logger.exception(f"[CreateTID] Failed to queue tracking email for TID={tid}")
 
@@ -221,6 +190,9 @@ class CrmUpdateStageView(APIView):
             if stage_changed and track_data.get('current_stage'):
                 send_tracking_email_task.delay(track.tid, track_data.get('current_stage'))
                 logger.info(f"📧 Stage changed for TID={track.tid}: {old_stage} → {track_data.get('current_stage')}")
+            elif held_email_due(track_data, crm_stage_name, codes[0] if codes else None):
+                # A lead got its TID without "Order Received"; now it is an order in the first stage.
+                send_created_email_task.delay(track.tid, stage=str(crm_stage_name))
         except Exception:
             logger.exception(f"Failed to queue tracking email for TID={track.tid}")
         

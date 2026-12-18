@@ -66,7 +66,7 @@ class CreatedEmailDedupTests(TestCase):
     def setUp(self):
         self.client = APIClient()
         settings.ZOHO_WEBHOOK_TOKEN = 'testtoken'
-        queue = patch('orders.views.tracking.send_tracking_email_task.delay')
+        queue = patch('orders.tasks.send_tracking_email_task.delay')
         self.queued = queue.start()
         self.addCleanup(queue.stop)
 
@@ -125,3 +125,126 @@ class CreatedEmailDedupTests(TestCase):
         data = Track.objects.get(tid='MARK000001').data
         self.assertTrue(data['created_email_at'])
         self.assertEqual(data['email'], 'peter@example.com')
+
+
+class CreatedEmailStageTests(TestCase):
+    """"Order Received" goes only to a record created as an order; a lead gets its TID silently (18.12: a caller
+    logged as an FBI deal in Phone Call Received got "Order Received - FBI Apostille")."""
+
+    def setUp(self):
+        self.client = APIClient()
+        settings.ZOHO_WEBHOOK_TOKEN = 'testtoken'
+        for target in ('orders.tasks.send_tracking_email_task.delay', 'orders.zoho_sync.update_record_fields',
+                       'orders.zoho_sync.get_record_by_id'):
+            patcher = patch(target)
+            setattr(self, target.rsplit('.', 1)[-1], patcher.start())
+            self.addCleanup(patcher.stop)
+        self.update_record_fields.return_value = True
+
+    def create(self, stage, module='FBI_Background_Checks', service='fbi_apostille', email='caller@example.com'):
+        field = {'FBI_Background_Checks': 'Stage', 'Apostille_Services': 'Status', 'Embassy_Legalization': 'Status',
+                 'Translation_Services': 'Translation_Status'}[module]
+        self.get_record_by_id.return_value = {'id': '6686316000000000001', field: stage}
+        payload = {'name': 'ZZ TEST', 'email': email, 'service': service, 'zoho_module': module,
+                   'record_id': '6686316000000000001'}
+        resp = self.client.post(reverse('tracking_crm_create'), payload, format='json', HTTP_X_ZOHO_TOKEN='testtoken')
+        self.assertEqual(resp.status_code, 201)
+        return resp.data['tid']
+
+    def update(self, tid, crm_stage_name):
+        resp = self.client.post(reverse('tracking_crm_update'), {'tid': tid, 'crm_stage_name': crm_stage_name},
+                                format='json', HTTP_X_ZOHO_TOKEN='testtoken')
+        self.assertEqual(resp.status_code, 200)
+
+    def emailed(self):
+        return [call.args for call in self.delay.call_args_list]
+
+    def test_lead_and_order_stages(self):
+        from .created_email import is_lead_stage
+        leads = ['Phone Call Received', 'Apostille Requests ( FROM PHONE CALLS)', 'Phone Call Apostille FROM FBI Pipeline',
+                 'APOSTILE LEADS FROM GET QUOTE PIPELINE', 'EMBASSY LEADS FROM GET QUOTE PIPELINE',
+                 'FBI LEADS FROM GET QUOTE PIPELINE', 'Initial Contact Made - SEND BY GMAIL',
+                 'Email 1 DAY 1 AUTOMATED - BY CRM', 'Email 3 DAY 3 BY GMAIL -10% DISCOUNT OFFER',
+                 'Send Email 1 (quote) IF No response', 'Call Follow Up', 'Final Follow Up Call and LOST the lead',
+                 'Client Lost ❌ (silent or chose another provider)', 'Warm ( Responded Will Get Back )',
+                 'Useless Leads ( Wrong Numbers, Blogers, etc)', 'FBI - Federal Apostille Requests',
+                 'FROM APOSTILLE REQUEST', '', None, '-None-']
+        orders = ['Order Received', 'Client placed the request', 'Client Placed Request', 'Pending Submission',
+                  'In Progress ✅ (client agreed to proceed)', 'Order Submission Stage ( Automation Email)',
+                  'State Department Submission with Drop-Off/Pick-Up Slip', 'ALL TRIPLE SEAL ORDERS',
+                  'TRIPLE SEAL ORDERS FROM APOSTILLE', 'FROM FBI TRANSLATION REQUETS', 'Completed']
+        self.assertEqual([s for s in leads if not is_lead_stage(s)], [])
+        self.assertEqual([s for s in orders if is_lead_stage(s)], [])
+
+    def test_a_phone_call_gets_a_tid_and_no_email(self):
+        tid = self.create('Phone Call Received')
+
+        self.assertEqual(self.emailed(), [])
+        self.get_record_by_id.assert_called_once_with('Deals', '6686316000000000001', fields=['Stage'])
+        self.update_record_fields.assert_called_once_with('Deals', '6686316000000000001', {'Tracking_ID': tid})
+        self.assertEqual(Track.objects.get(tid=tid).data['created_email_held_stage'], 'Phone Call Received')
+
+    def test_an_order_is_emailed(self):
+        tid = self.create('Order Received')
+
+        self.assertEqual(self.emailed(), [(tid, 'created')])
+        self.assertTrue(Track.objects.get(tid=tid).data['created_email_queued_at'])
+
+    def test_each_module_reads_its_own_stage_field(self):
+        held = self.create('APOSTILE LEADS FROM GET QUOTE PIPELINE', module='Apostille_Services', service='apostille')
+        apostille = self.create('Client placed the request', module='Apostille_Services', service='apostille',
+                                email='order@example.com')
+        embassy = self.create('EMBASSY LEADS FROM GET QUOTE PIPELINE', module='Embassy_Legalization', service='embassy')
+        translation = self.create('Client Placed Request', module='Translation_Services', service='translation')
+
+        self.assertEqual(self.emailed(), [(apostille, 'created'), (translation, 'created')])
+        self.assertIn('created_email_held_stage', Track.objects.get(tid=held).data)
+        self.assertIn('created_email_held_stage', Track.objects.get(tid=embassy).data)
+        self.assertEqual(self.get_record_by_id.call_args_list[-1].kwargs, {'fields': ['Translation_Status']})
+
+    def test_federal_apostille_deal_from_a_lead_is_not_emailed(self):
+        self.create('FROM APOSTILLE REQUEST')
+        self.create('FROM APOSTILLE REQUEST')
+
+        self.assertEqual(self.emailed(), [])
+
+    def test_empty_stage_is_a_lead(self):
+        tid = self.create(None, module='Apostille_Services', service='apostille')
+
+        self.assertEqual(self.emailed(), [])
+        self.assertEqual(Track.objects.get(tid=tid).data['created_email_held_stage'], '-None-')
+
+    def test_unreadable_stage_still_emails(self):
+        from .zoho_errors import ZohoTransientError
+        self.get_record_by_id.side_effect = ZohoTransientError('Zoho is down')
+        payload = {'name': 'ZZ TEST', 'email': 'caller@example.com', 'service': 'fbi_apostille',
+                   'zoho_module': 'FBI_Background_Checks', 'record_id': '6686316000000000001'}
+        resp = self.client.post(reverse('tracking_crm_create'), payload, format='json', HTTP_X_ZOHO_TOKEN='testtoken')
+
+        self.assertEqual(self.emailed(), [(resp.data['tid'], 'created')])
+
+    def test_lead_that_becomes_an_order_gets_order_received_once(self):
+        tid = self.create('Phone Call Received')
+
+        self.update(tid, 'Order Received')
+        self.update(tid, 'Order Received')
+
+        self.assertEqual(self.emailed(), [(tid, 'created')])
+
+    def test_lead_moved_past_the_first_stage_gets_only_the_stage_email(self):
+        tid = self.create('FROM APOSTILLE REQUEST')
+
+        self.update(tid, 'Initial Contact Made - SEND BY GMAIL')   # still a lead: nothing
+        self.update(tid, 'Order Submission Stage ( Automation Email)')
+        self.update(tid, 'Order Submission Stage ( Automation Email)')
+
+        self.assertEqual(self.emailed(), [(tid, 'submitted')])
+
+    def test_held_lead_that_becomes_an_order_after_an_emailed_order_is_not_emailed_twice(self):
+        order = self.create('Order Received')
+        lead = self.create('FROM APOSTILLE REQUEST')
+
+        self.update(lead, 'Order Received')
+
+        self.assertEqual(self.emailed(), [(order, 'created')])
+        self.assertEqual(Track.objects.get(tid=lead).data['created_email_skipped_for'], order)
