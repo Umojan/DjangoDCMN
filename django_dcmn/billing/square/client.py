@@ -317,9 +317,10 @@ class SquareClient:
             'subscription'))
 
     def test_subscription(self, subscription_id: str, event_type: str) -> dict:
-        return _object('test_subscription', self._call(
-            'test_subscription', 'POST', f'/v2/webhooks/subscriptions/{_id(subscription_id)}/test',
-            json={'event_type': event_type}), 'subscription_test_result')
+        answer = self._call('test_subscription', 'POST', f'/v2/webhooks/subscriptions/{_id(subscription_id)}/test',
+                            json={'event_type': event_type})
+        # Production sends the fields bare; the API reference shows them inside subscription_test_result.
+        return answer if 'status_code' in answer else _object('test_subscription', answer, 'subscription_test_result')
 
 
 def _retry_wait(exc: SquareTransient, attempt: int) -> float | None:

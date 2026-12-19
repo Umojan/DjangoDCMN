@@ -198,6 +198,7 @@ class FakeTransport:
             status, body = self.handle(method, path, json=json, params=params)
             if fault:
                 raise _fault_error(op, fault)
+        self.square_version = '' if op == 'token_status' else SQUARE_VERSION   # as the real one (2026-12-20)
         if status != 200:
             raise error_from(op, status, body)
         return body
@@ -759,9 +760,8 @@ class FakeTransport:
         payload = {'merchant_id': MERCHANT_ID, 'type': json['event_type'],
                    'event_id': str(uuid.uuid5(uuid.NAMESPACE_OID, f'event {self._number("evt")}')),
                    'created_at': self._stamp(), 'data': {'type': 'invoice', 'id': 'test', 'object': {}}}
-        return {'subscription_test_result': {
-            'id': self._new_id('test'), 'status_code': 200, 'payload': jsonlib.dumps(payload),
-            'created_at': self._stamp(), 'updated_at': self._stamp()}}
+        return {'notification_url': item['notification_url'], 'status_code': 200, 'passes_filter': True,
+                'payload': jsonlib.dumps(payload)}   # as production answers (2026-12-20), not as its reference says
 
     # --- Actors: the client ----------------------------------------------------------------------
 

@@ -196,8 +196,9 @@ class CheckTests(CommandCase):
                              ({'scopes': sorted(checks.SCOPES)}, 'accepted'), ({}, 'accepted')):
             with patch.object(square_client.SquareClient, 'token_status', return_value=answer):
                 self.assertIn(code, self.states('token'), answer)
-                self.assertEqual(self.states('version'), {'other': 'FAIL'})   # no answer was seen
-        self.assertEqual(self.states('version'), {'same': 'PASS'})
+        self.assertEqual(self.states('version'), {'same': 'PASS'})   # the token status has none, the locations do
+        with patch.object(fake, 'SQUARE_VERSION', '2027-01-01'):
+            self.assertEqual(self.states('version'), {'other': 'FAIL'})
 
     def test_locations_that_can_not_invoice(self):
         with override_settings(SQUARE_LOCATION_IDS='L_DC,L_NO'):

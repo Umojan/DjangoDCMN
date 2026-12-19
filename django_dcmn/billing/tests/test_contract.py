@@ -1,7 +1,7 @@
 """The shapes of the official reference pages (fixtures/square): the types read them, FakeSquare answers like them.
 
 The fixtures are written from the reference pages of 2026-11-18 with invented values. M1 (DESIGN §9.3) compares
-them with the sandbox.
+them with the sandbox. `subscription_test` has the shape that production sent on 2026-12-20: the reference is wrong.
 """
 
 import json
@@ -213,7 +213,7 @@ class FakeShapeTests(BillingTestCase):
         self.assertShape(self.answer('GET', '/v2/webhooks/subscriptions', params={'include_disabled': 'true'}),
                          'subscriptions.notification_url')
         self.assertShape(self.answer('POST', f'{base}/test', json={'event_type': 'invoice.updated'}),
-                         'subscription_test_result.status_code', 'subscription_test_result.payload')
+                         'status_code', 'payload')
 
     def test_events(self):
         invoice = self.invoice()

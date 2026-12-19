@@ -370,6 +370,18 @@ class CallTests(ClientCase):
         self.assertEqual(api.test_subscription(made['id'], 'invoice.updated')['status_code'], 200)
         self.assertEqual(api.square_version, transport.SQUARE_VERSION)
 
+    def test_both_answers_of_the_test_event(self):
+        flat = {'notification_url': 'https://example.com/', 'status_code': 200, 'passes_filter': True, 'payload': '{}'}
+        for answer in (flat, {'subscription_test_result': {'id': 't', 'status_code': 200, 'payload': '{}'}}):
+            with self.subTest(answer=answer), patch.object(transport, 'get_transport',
+                                                           return_value=Scripted(answer)):
+                self.assertEqual(client('ops').test_subscription('s', 'invoice.updated')['payload'], '{}')
+        for answer in ({}, {'subscription_test_result': None}):
+            with self.subTest(answer=answer), patch.object(transport, 'get_transport',
+                                                           return_value=Scripted(answer)):
+                with self.assertRaises(SquareUnknown):
+                    client('ops').test_subscription('s', 'invoice.updated')
+
 
 class KeyTests(ClientCase):
     def test_key(self):

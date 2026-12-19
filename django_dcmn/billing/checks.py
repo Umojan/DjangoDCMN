@@ -119,8 +119,9 @@ def _flags() -> Iterator[Check]:
 def _square(*, webhook_test: bool) -> Iterator[Check]:
     square = client('ops')
     later: list[tuple[str, Callable[[SquareClient], Iterator[Check]]]] = [
-        ('locations', _locations), ('reads', _reads), ('calculate', _calculate), ('webhook', _webhook)]
-    names = ['token', 'environment', 'version', *(name for name, _ in later)]
+        ('locations', _locations), ('version', _version), ('reads', _reads), ('calculate', _calculate),
+        ('webhook', _webhook)]
+    names = ['token', 'environment', *(name for name, _ in later)]
     try:
         answer = square.token_status()
     except WriteBlocked as exc:
@@ -140,7 +141,6 @@ def _square(*, webhook_test: bool) -> Iterator[Check]:
         yield from _token(answer)
         yield Check('environment', 'PASS', 'token_accepted',
                     messages.ENVIRONMENT_OK.format(environment=flags.environment()))
-        yield _version(square.square_version)
         for name, check in later:
             try:
                 yield from check(square)
@@ -171,11 +171,13 @@ def _token(answer: dict) -> Iterator[Check]:
                 messages.TOKEN_OK.format(merchant=str(answer.get('merchant_id') or '')[-4:], expiry=expiry))
 
 
-def _version(got: str) -> Check:
+def _version(square: SquareClient) -> Iterator[Check]:
+    """After `locations`: the token status answers without a Square-Version."""
+    got = square.square_version
     same = got == transport.SQUARE_VERSION
     hint = messages.VERSION_OK if same else messages.VERSION_BAD
-    return Check('version', 'PASS' if same else 'FAIL', 'same' if same else 'other',
-                 hint.format(got=got or 'no version', version=transport.SQUARE_VERSION))
+    yield Check('version', 'PASS' if same else 'FAIL', 'same' if same else 'other',
+                hint.format(got=got or 'no version', version=transport.SQUARE_VERSION))
 
 
 def _locations(square: SquareClient) -> Iterator[Check]:
