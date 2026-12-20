@@ -36,10 +36,15 @@ WP5_INTAKE = Path(crm.__file__).resolve().parent / 'intake.py'
 
 # --- Shared fixtures of the WP4 tests --------------------------------------------------------------------
 
-def seed_gaql_schema(*, web_quote_request: bool = True) -> None:
-    """GAQL metadata after ZOHO-SETUP Z3 (every API field) and, by default, Z4 (`Web Quote Request`)."""
+def seed_gaql_schema(*, web_quote_request: bool = True, service_buckets: bool = True) -> None:
+    """GAQL metadata after ZOHO-SETUP Z3 (every API field) and, by default, Z4 (`Web Quote Request`).
+    `service_buckets=False` takes the service columns (in the baseline, as in production) off the picklist."""
     fake = FakeZoho()
     fake.create_api_fields()
+    if not service_buckets:
+        field = fake.field(GAQL, 'GET_A_QUOTE_LEADS')
+        field['pick_list_values'] = [option for option in field['pick_list_values']
+                                     if option['display_value'] not in gaql.SERVICE_BUCKETS.values()]
     if web_quote_request:
         fake.add_option(GAQL, 'GET_A_QUOTE_LEADS', gaql.WEB_QUOTE_REQUEST)
     cache.set(schema.CACHE_KEY.format(module=GAQL), schema.by_api_name(schema.normalise(fake.fields[GAQL])),

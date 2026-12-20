@@ -2,7 +2,13 @@
 
 `build_gaql_record` maps a submission to the GAQL create payload; `guarded_record` passes it through
 `crm.schema.guard`, which drops what Zoho would not accept. Only `External_Order_Key`, `Name` and the
-`Web Quote Request` bucket block the create: a copying bucket value is never written (DESIGN D3, C1).
+bucket block the create.
+
+The bucket (`GET_A_QUOTE_LEADS`, the column of the GAQL kanban) is `Web Quote Request` (DESIGN D3, C1). With
+QUOTE_SERVICE_BUCKETS on, a quote for one service (translation aside) goes to that service's column instead, as
+the classic forms did. The record is still created with `trigger: []`, so no copy rule fires on it. Until the copy
+rules fire on a bucket change alone (ZOHO-SETUP Z12), an edit of such a quote in the Zoho UI makes a copy in the
+service module, as it does for the classic forms' quotes.
 """
 
 from crm import schema
@@ -15,11 +21,24 @@ from .render import comments_text, line_price_text, line_summary, lines_text, so
 
 GAQL_BLOCKING = ('External_Order_Key', 'Name', 'GET_A_QUOTE_LEADS')
 WEB_QUOTE_REQUEST = 'Web Quote Request'
-# The six bucket values the native copy rules fire on (DESIGN §6.5): never written on a v3 record.
+# The six bucket values the native copy rules fire on (DESIGN §6.5): written only with QUOTE_SERVICE_BUCKETS.
 COPYING_VALUES = frozenset({
     'Apostille Service', 'Notary Service', 'Translation Service', 'Embassy Legalization Services',
     'I-9 Employment Verification Services', 'Fingerprinting Services',
 })
+# The column of a one-service quote (QUOTE_SERVICE_BUCKETS). FBI, records retrieval and other / not sure have
+# no column of their own and stay in `Web Quote Request`.
+SERVICE_BUCKETS = {
+    'apostille': 'Apostille Service',
+    'embassy': 'Embassy Legalization Services',
+    'translation': 'Translation Service',
+    'mobile-notary': 'Notary Service',
+    'ron': 'Notary Service',
+    'office-notary': 'Notary Service',
+    'i9': 'I-9 Employment Verification Services',
+    'fingerprinting': 'Fingerprinting Services',
+}
+ADDON_BUCKET_SERVICES = ('translation',)    # rides along with the main service, as the classic forms' checkbox
 SUBFORM_FIELD = 'Quote_Lines'
 
 NAME_MAX = 120
@@ -62,7 +81,7 @@ def build_gaql_record(quote: QuoteSubmission, *, subform: bool = False) -> dict:
         'Name': record_name(quote),
         'External_Order_Key': record_key(quote),
         'Quote_Reference': quote.reference,
-        'GET_A_QUOTE_LEADS': WEB_QUOTE_REQUEST,
+        'GET_A_QUOTE_LEADS': bucket(quote, lines),
         'Quote_Status': 'New',     # written once, here; managers own it afterwards (DESIGN C7)
         'Service_Progress': 'Not started' if targetable else 'Nothing to create',
         'Lines_Pending': len(targetable),
@@ -104,6 +123,19 @@ def build_gaql_record(quote: QuoteSubmission, *, subform: bool = False) -> dict:
     if subform:
         record[SUBFORM_FIELD] = [_subform_row(quote, line) for line in lines]
     return {name: value for name, value in record.items() if value is not None}
+
+
+def bucket(quote: QuoteSubmission, lines: list[QuoteLine]) -> str:
+    """The GAQL column: the one service's bucket (translation aside) with QUOTE_SERVICE_BUCKETS on, else
+    `Web Quote Request`. A suspect quote and a package of several services stay in `Web Quote Request`, also when
+    the services share a column (two kinds of notary): the second one is still to be created from the quote."""
+    if not flags.service_buckets() or quote.spam_status == 'suspect':
+        return WEB_QUOTE_REQUEST
+    services = {line.service_key for line in lines}
+    main = services - set(ADDON_BUCKET_SERVICES) or services
+    if len(main) != 1:
+        return WEB_QUOTE_REQUEST
+    return SERVICE_BUCKETS.get(main.pop(), WEB_QUOTE_REQUEST)
 
 
 def client_location(quote: QuoteSubmission) -> str:
@@ -198,7 +230,11 @@ def use_subform() -> bool:
 def guarded_record(quote: QuoteSubmission, *, subform: bool | None = None) -> GuardResult:
     """The payload as it may be written: off-list values dropped, text cut, blocking fields reported."""
     record = build_gaql_record(quote, subform=use_subform() if subform is None else subform)
-    return schema.guard(GAQL_MODULE, record, GAQL_BLOCKING)
+    result = schema.guard(GAQL_MODULE, record, GAQL_BLOCKING)
+    if 'GET_A_QUOTE_LEADS' in result.blocked and record['GET_A_QUOTE_LEADS'] != WEB_QUOTE_REQUEST:
+        # A service column Zoho no longer offers: the quote still lands, in `Web Quote Request`.
+        result = schema.guard(GAQL_MODULE, {**record, 'GET_A_QUOTE_LEADS': WEB_QUOTE_REQUEST}, GAQL_BLOCKING)
+    return result
 
 
 def dropped_text(result: GuardResult) -> str:

@@ -255,7 +255,7 @@ def step_attribution(quote: QuoteSubmission) -> None:
 
 
 def step_record(quote: QuoteSubmission) -> None:
-    """The GAQL record (`Web Quote Request`, `trigger: []`), keyed `dcmn:qr:{pk}`; a suspect quote is tagged."""
+    """The GAQL record (bucket per `gaql.bucket`, `trigger: []`), keyed `dcmn:qr:{pk}`; a suspect quote is tagged."""
     subform = gaql.use_subform()
     result = gaql.guarded_record(quote, subform=subform)
     if result.blocked:

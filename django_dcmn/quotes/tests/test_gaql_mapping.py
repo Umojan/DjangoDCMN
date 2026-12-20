@@ -4,7 +4,10 @@ import copy
 import json
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
+
+from django.test import override_settings
 
 from crm import schema
 from crm.schema_spec import GAQL
@@ -200,3 +203,84 @@ class PayloadTests(PipelineTestCase):
 
         quote.refresh_from_db()
         self.assertEqual(quote.zoho_record_id, '6686316000090000001')
+
+
+# --- QUOTE_SERVICE_BUCKETS: a one-service quote in its service's column ---------------------------------
+
+def lines_of(*services: str) -> list:
+    return [SimpleNamespace(service_key=service) for service in services]
+
+
+def ok_quote(spam_status: str = 'clean'):
+    return SimpleNamespace(spam_status=spam_status)
+
+
+class ServiceBucketTests(PipelineTestCase):
+    def test_flag_off_keeps_web_quote_request(self):
+        self.assertEqual(gaql.bucket(ok_quote(), lines_of('apostille')), 'Web Quote Request')
+
+    @override_settings(QUOTE_SERVICE_BUCKETS=True)
+    def test_one_service_goes_to_its_column(self):
+        cases = {
+            ('apostille',): 'Apostille Service',
+            ('embassy',): 'Embassy Legalization Services',
+            ('translation',): 'Translation Service',
+            ('mobile-notary',): 'Notary Service',
+            ('ron',): 'Notary Service',
+            ('office-notary',): 'Notary Service',
+            ('i9',): 'I-9 Employment Verification Services',
+            ('fingerprinting',): 'Fingerprinting Services',
+            # translation rides along with the main service, as the classic forms' checkbox
+            ('apostille', 'translation'): 'Apostille Service',
+            ('translation', 'office-notary'): 'Notary Service',
+            ('embassy', 'translation'): 'Embassy Legalization Services',
+        }
+        for services, expected in cases.items():
+            with self.subTest(services=services):
+                self.assertEqual(gaql.bucket(ok_quote(), lines_of(*services)), expected)
+
+    @override_settings(QUOTE_SERVICE_BUCKETS=True)
+    def test_packages_and_columnless_services_stay_in_web_quote_request(self):
+        for services in [('mobile-notary', 'office-notary'), ('ron', 'office-notary', 'translation'),
+                         ('apostille', 'embassy'), ('apostille', 'fbi'), ('apostille', 'translation', 'fbi'),
+                         ('mobile-notary', 'other'), ('fbi',), ('retrieval',), ('other',), ()]:
+            with self.subTest(services=services):
+                self.assertEqual(gaql.bucket(ok_quote(), lines_of(*services)), 'Web Quote Request')
+
+    @override_settings(QUOTE_SERVICE_BUCKETS=True)
+    def test_suspect_quote_stays_in_web_quote_request(self):
+        self.assertEqual(gaql.bucket(ok_quote('suspect'), lines_of('apostille')), 'Web Quote Request')
+
+    @override_settings(QUOTE_SERVICE_BUCKETS=True)
+    def test_fixtures_get_their_service_column(self):
+        expected = {
+            'v5_success': 'Apostille Service',           # apostille + translation add-on
+            'svc_apostille': 'Apostille Service',
+            'svc_mobile-notary': 'Notary Service',
+            'svc_fbi': 'Web Quote Request',
+            'max_11_services': 'Web Quote Request',
+        }
+        bodies = accepted_bodies()
+        for name, bucket in expected.items():
+            with self.subTest(fixture=name):
+                result = gaql.guarded_record(v5_quote(bodies[name]))
+                self.assertEqual((result.payload['GET_A_QUOTE_LEADS'], result.blocked), (bucket, []))
+
+    @override_settings(QUOTE_SERVICE_BUCKETS=True)
+    def test_missing_service_column_falls_back_to_web_quote_request(self):
+        seed_gaql_schema(service_buckets=False)
+
+        result = gaql.guarded_record(v5_quote())
+
+        self.assertEqual((result.payload['GET_A_QUOTE_LEADS'], result.blocked), ('Web Quote Request', []))
+
+    @override_settings(QUOTE_SERVICE_BUCKETS=True)
+    def test_created_in_its_column_with_workflows_off(self):
+        quote = v5_quote()
+
+        self.assertEqual(pipeline.run(quote.pk), 'synced')
+
+        [create] = self.calls('POST', GAQL)
+        body = create.json
+        self.assertEqual(body['data'][0]['GET_A_QUOTE_LEADS'], 'Apostille Service')
+        self.assertEqual(body['trigger'], [])               # no copy rule fires on the create

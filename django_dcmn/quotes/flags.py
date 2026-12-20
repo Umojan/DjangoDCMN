@@ -53,6 +53,11 @@ def intake_mode_snapshot() -> IntakeMode:
     return 'none'
 
 
+def service_buckets() -> bool:
+    """QUOTE_SERVICE_BUCKETS: a one-service quote goes to its service's bucket, not `Web Quote Request`."""
+    return bool(read('QUOTE_SERVICE_BUCKETS', False))
+
+
 def subform_mode() -> SubformMode:
     return read_choice('QUOTE_V3_SUBFORM', ('off', 'auto'), 'off')  # type: ignore[return-value]
 

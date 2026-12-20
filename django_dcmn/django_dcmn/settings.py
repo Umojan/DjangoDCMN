@@ -283,6 +283,9 @@ QUOTE_V3_TEST_ONLY = config('QUOTE_V3_TEST_ONLY', default=True, cast=bool)      
 QUOTE_V3_ZOHO_SYNC = config('QUOTE_V3_ZOHO_SYNC', default=True, cast=bool)              # False = store-and-forward
 QUOTE_AUTO_INTAKE = config('QUOTE_AUTO_INTAKE', default='none')                         # none|primary (QUESTIONS A1)
 QUOTE_V3_SUBFORM = config('QUOTE_V3_SUBFORM', default='off')                            # off|auto (ZOHO-SETUP Z11)
+# One service (+ translation) → that service's GET A QUOTE LEADS column. Until ZOHO-SETUP Z12 (copy rules fire on a
+# bucket change only) a later UI edit of the quote makes a workflow copy, as with the classic forms.
+QUOTE_SERVICE_BUCKETS = config('QUOTE_SERVICE_BUCKETS', default=False, cast=bool)
 QUOTE_V3_CONFIRMATION_EMAIL = config('QUOTE_V3_CONFIRMATION_EMAIL', default=False, cast=bool)
 QUOTE_V3_TEST_EMAILS = config('QUOTE_V3_TEST_EMAILS', default=False, cast=bool)          # client emails for ZZ TEST
 QUOTE_REPLY_TO = config('QUOTE_REPLY_TO', default='support@dcmobilenotary.com')
