@@ -232,11 +232,13 @@ class CheckTests(CommandCase):
 
     def test_webhook_test(self):
         event_id = '5b5a3f0e-0000-4000-8000-000000000001'
-        answer = {'id': 't', 'status_code': 200, 'payload': json.dumps({'event_id': event_id})}
-        with patch.object(square_client.SquareClient, 'test_subscription', return_value=answer), \
-                patch('billing.checks.time.sleep', side_effect=lambda _: SquareEvent.objects.get_or_create(
-                    event_id=event_id, environment='sandbox', event_type='invoice.updated')):
-            self.assertEqual(self.webhook_test(), ('PASS', 'arrived'))
+        for payload in ({'event_id': event_id}, json.dumps({'event_id': event_id})):
+            SquareEvent.objects.all().delete()
+            answer = {'status_code': 200, 'payload': payload}
+            with patch.object(square_client.SquareClient, 'test_subscription', return_value=answer), \
+                    patch('billing.checks.time.sleep', side_effect=lambda _: SquareEvent.objects.get_or_create(
+                        event_id=event_id, environment='sandbox', event_type='invoice.updated')):
+                self.assertEqual(self.webhook_test(), ('PASS', 'arrived'))
         with patch('billing.checks.time.sleep') as sleep:
             self.assertEqual(self.webhook_test(), ('FAIL', 'not_arrived'))
             self.assertEqual(sleep.call_count, 15)

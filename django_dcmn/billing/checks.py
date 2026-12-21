@@ -269,8 +269,9 @@ def _webhook_test(square: SquareClient) -> Check:
 
 
 def _event_id(payload) -> str:
+    """Production sends the event itself, the API reference shows it as text."""
     try:
-        return str(json.loads(payload)['event_id'])
+        return str((payload if isinstance(payload, dict) else json.loads(payload))['event_id'])
     except (KeyError, TypeError, ValueError):
         return ''
 
