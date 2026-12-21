@@ -8,7 +8,8 @@ from crm.flags import read, read_choice, read_emails
 
 logger = logging.getLogger(__name__)
 
-IntakeMode = Literal['none', 'primary']
+IntakeMode = Literal['none', 'primary', 'all']
+INTAKE_MODES: tuple[str, ...] = ('none', 'primary', 'all')
 SubformMode = Literal['off', 'auto']
 ClientIpHeader = Literal['x-real-ip', 'x-forwarded-for']
 PII_HASH_SALT_MIN = 32
@@ -43,13 +44,16 @@ def zoho_sync() -> bool:
 
 
 def auto_intake() -> IntakeMode:
-    return read_choice('QUOTE_AUTO_INTAKE', ('none', 'primary'), 'none')  # type: ignore[return-value]
+    """QUOTE_AUTO_INTAKE: `none`, `primary` (the primary line's record) or `all` (every requested service)."""
+    return read_choice('QUOTE_AUTO_INTAKE', INTAKE_MODES, 'none')  # type: ignore[return-value]
 
 
 def intake_mode_snapshot() -> IntakeMode:
-    """`intake_mode` stored on a new quote: `primary` only with auto-intake on and the engine live (DESIGN §7.3)."""
-    if auto_intake() == 'primary' and crm_flags.engine_mode() == 'live':
-        return 'primary'
+    """`intake_mode` stored on a new quote: the configured mode (`primary` or `all`) only while the engine is live,
+    else `none` (DESIGN §7.3)."""
+    mode = auto_intake()
+    if mode != 'none' and crm_flags.engine_mode() == 'live':
+        return mode
     return 'none'
 
 
