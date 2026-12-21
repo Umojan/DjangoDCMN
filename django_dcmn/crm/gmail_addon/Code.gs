@@ -9,17 +9,22 @@ function onHomepage() {
 }
 
 function onGmailMessage(event) {
-  return loadContext_(event, {});
+  return loadContext_(event, {}).card;
 }
 
 // Every button of the context card: its parameters are the state of the next card.
 function chooseContact(event) {
-  return update_(loadContext_(event, event?.commonEventObject?.parameters || {}));
+  return refresh_(loadContext_(event, event?.commonEventObject?.parameters || {}));
 }
 
 function findClient(event) {
   const query = formValue_(event, 'query');
-  return query ? update_(loadContext_(event, {query})) : notify_('Enter an email address or a Zoho link.');
+  return query ? refresh_(loadContext_(event, {query})) : notify_('Enter an email address or a Zoho link.');
+}
+
+// A button keeps the card it was pressed on when the answer is an error: the search field and the contact stay.
+function refresh_(result) {
+  return result.error ? notify_(result.error) : update_(result.card);
 }
 
 function confirmNewClient(event) {
@@ -67,17 +72,18 @@ function openServicePanel(event) {
   return CardService.newActionResponseBuilder().setOpenLink(overlay_(answer.url)).build();
 }
 
+// {card} of the context, or {card, error} with the error alone on a card.
 function loadContext_(event, state) {
   const gmail = event && event.gmail;
   if (!gmail || !gmail.accessToken || !gmail.messageId) {
-    return onHomepage();
+    return {card: onHomepage()};
   }
   let parties;
   try {
     GmailApp.setCurrentMessageAccessToken(gmail.accessToken);
     parties = messageParties_(GmailApp.getMessageById(gmail.messageId));
   } catch (_) {
-    return messageCard_('Reopen the message to allow access to its sender.');
+    return failure_('Reopen the message to allow access to its sender.');
   }
   const answer = callApi_('gmail/context/', {
     api_version: 'gm.v1',
@@ -88,11 +94,15 @@ function loadContext_(event, state) {
     query: state.query || ''
   }, BILLING_API_ROOT);
   if (!answer.ok || !Array.isArray(answer.contacts) || !Array.isArray(answer.records)) {
-    return messageCard_(responseMessage_(answer, 'load Zoho records'));
+    return failure_(responseMessage_(answer, 'load Zoho records'));
   }
   const known = [...parties.from, ...parties.replyTo, ...parties.to];
   const party = known.find(candidate => candidate.email === answer.sender);
-  return contextCard_(answer, state, party ? party.name : '');
+  return {card: contextCard_(answer, state, party ? party.name : '')};
+}
+
+function failure_(text) {
+  return {card: messageCard_(text), error: text};
 }
 
 // From, Reply-To and To of the message: the metadata scope only, never its text.
@@ -294,8 +304,8 @@ function contextCard_(answer, state, senderName) {
   if (invoices.message && (!hasInvoice || invoices.pause_reason)) {
     square.addWidget(paragraph_(invoices.message));
   }
-  square.addWidget(CardService.newButtonSet()
-    .addButton(CardService.newTextButton().setText('Book appointment').setDisabled(true)));
+  // Text, not a disabled button: Google refuses a card whose button has no action.
+  square.addWidget(paragraph_('Book appointment: not available from Gmail yet.'));
   return card.addSection(square).build();
 }
 

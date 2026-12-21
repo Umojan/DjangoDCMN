@@ -50,6 +50,10 @@ class GmailPolicy(Protocol):
     def field_map(self, module: str) -> dict:
         """client_name, email and, if there is one, contact_lookup."""
 
+    def email_fields(self, module: str) -> tuple[str, ...]:
+        """Every field that may hold the client's address, field_map's `email` first."""
+        return (self.field_map(module)['email'],)
+
     def visible(self, module: str, client_name: str) -> bool: ...
 
     def stage_class(self, module: str, stage: str) -> Literal['open', 'closed', 'hidden']: ...
@@ -161,25 +165,27 @@ class GmailContextView(GmailAPIView):
 
     def find_rows(self, module: str, email: str) -> list[dict]:
         field_map = self.policy.field_map(module)
-        email_field = field_map['email']
-        fields = [email_field, field_map['client_name'], 'Created_Time']
+        email_fields = self.policy.email_fields(module)
+        fields = [*email_fields, field_map['client_name'], 'Created_Time']
         if module != 'Contacts':
             fields += [NAME_FIELDS.get(module, 'Name'), field_map.get('contact_lookup'), STAGE_FIELDS.get(module)]
         if module == GAQL_MODULE:
             fields.append('GET_A_QUOTE_LEADS')
         fields = list(dict.fromkeys(field for field in fields if field))
-        return zoho.search(module, f'({email_field}:equals:{zoho.criteria_value(email)})', fields=fields,
-                           per_page=SEARCH_LIMIT, timeout=self.budget.timeout())
+        terms = [f'({name}:equals:{zoho.criteria_value(email)})' for name in email_fields]
+        criteria = terms[0] if len(terms) == 1 else f'({"or".join(terms)})'
+        return zoho.search(module, criteria, fields=fields, per_page=SEARCH_LIMIT, timeout=self.budget.timeout())
 
     def summaries(self, rows: list[dict], module: str, email: str) -> list[dict]:
         """Newest first, closed ones last, at most RESULT_LIMIT."""
         field_map = self.policy.field_map(module)
+        email_fields = self.policy.email_fields(module)
         found = {}
         for row in sorted(rows, key=_recency, reverse=True):
             row_id = _record_id(row.get('id'))
-            actual_email = row.get(field_map['email'])
-            # Zoho Search's equals can return similar email addresses. Require an exact match.
-            if not row_id or row_id in found or not isinstance(actual_email, str) or actual_email.casefold() != email:
+            # Zoho Search's equals can return similar email addresses. Require an exact match in one of the fields.
+            if not row_id or row_id in found or not any(
+                    isinstance(row.get(name), str) and row[name].casefold() == email for name in email_fields):
                 continue
             summary = self.summary(row, row_id, module, field_map)
             if summary is not None:

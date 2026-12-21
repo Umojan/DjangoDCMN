@@ -21,6 +21,7 @@ from .auth import CallerUser
 logger = logging.getLogger(__name__)
 GOOGLE_CERTS_URL = 'https://www.googleapis.com/oauth2/v1/certs'
 CERT_CACHE_TTL = 300
+CLOCK_SKEW_S = 10   # a fresh Apps Script token may be a few seconds ahead of this server's clock
 ISSUERS = frozenset({'accounts.google.com', 'https://accounts.google.com'})
 
 
@@ -66,7 +67,8 @@ class GoogleIdentityAuthentication(BaseAuthentication):
                 or authorization[1].count(b'.') != 2):
             raise AuthenticationFailed('unauthorized')
         try:
-            claims = id_token.verify_oauth2_token(authorization[1], _request_certificates, audience=client_id)
+            claims = id_token.verify_oauth2_token(authorization[1], _request_certificates, audience=client_id,
+                                                  clock_skew_in_seconds=CLOCK_SKEW_S)
         except (KeyError, TypeError, ValueError, exceptions.GoogleAuthError):
             # Google errors can embed parts of the token. Report only the verification outcome.
             logger.warning('crm_gmail_auth_refused reason=invalid_google_identity')

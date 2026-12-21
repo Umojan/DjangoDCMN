@@ -109,9 +109,12 @@ class GmailContextTests(EngineTestCase):
 
         token = jwt.encode(signer, live_claims).decode('ascii')
         self.assertEqual(self.post(token=token).status_code, 200)
-        for changed in ({'aud': 'unexpected'}, {'exp': now - 1}):
+        for changed in ({'aud': 'unexpected'}, {'exp': now - 60}, {'iat': now + 60}):   # beyond the 10 s skew
             refused = jwt.encode(signer, {**live_claims, **changed}).decode('ascii')
             self.assertEqual(self.post(token=refused).status_code, 401)
+        # A fresh token a few seconds ahead of this server's clock is still Google's token.
+        ahead = jwt.encode(signer, {**live_claims, 'iat': now + 5}).decode('ascii')
+        self.assertEqual(self.post(token=ahead).status_code, 200)
         header, body, signature = token.split('.')
         bad_signature = ('A' if signature[0] != 'A' else 'B') + signature[1:]
         self.assertEqual(self.post(token=f'{header}.{body}.{bad_signature}').status_code, 401)

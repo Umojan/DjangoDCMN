@@ -22,7 +22,8 @@ One step after another, A to N. Each step says who does it, what to do, how to c
 | `INVOICES_TEST_EMAILS` | own test mailboxes, with commas. In test only no other email can be on an invoice, also not on one by link |
 | `INVOICES_SOURCES_ALLOWED` | Zoho modules that may invoice. Empty means all ten |
 | `INVOICES_ZOHO_WRITEBACK` | leave empty (on). `False` stops all writes to Zoho |
-| `INVOICES_GMAIL_ENABLED` | `True` in step N |
+| `INVOICES_GMAIL_ENABLED` | `True` in step N, the same on both services |
+| `CRM_GMAIL_ENABLED`, `CRM_GMAIL_OAUTH_CLIENT_ID`, `CRM_GMAIL_ALLOWED_EMAILS` | step N, on `Django` only. See `django_dcmn/crm/gmail_addon/README.md` |
 | `INVOICES_EMIT_SIGNALS` | leave empty (off) |
 | `INVOICES_NOTIFY_EMAILS` | who gets the alerts and the daily summary. Empty means the present alert list |
 | `SQUARE_ENVIRONMENT` | `sandbox` or `production` |
@@ -220,13 +221,14 @@ Back: `INVOICES_TEST_ONLY=True`. On the page of a record that is closed now, **C
 
 ## N. Gmail
 
-`INVOICES_TEST_ONLY` is off since step M and **stays off**: turning it on for this test would stop the live invoices. Only `CRM_GMAIL_ALLOWED_EMAILS` limits the test, so it has the test user only until the check is done.
+N may run before M. Then `INVOICES_TEST_ONLY` stays `True` and only ZZ TEST clients get invoice buttons; after M it stays `False`. **Never change `INVOICES_TEST_ONLY` or `CRM_ENGINE_TEST_ONLY` for the Gmail test.** `CRM_ENGINE_TEST_ONLY` is `False` in production: `True` would stop the managers' Create buttons in Zoho.
 
-1. Vlad and the Workspace administrator: `CRM_GMAIL_ENABLED` (only `1`, `true`, `yes` or `on` mean on), `CRM_GMAIL_OAUTH_CLIENT_ID`, `CRM_GMAIL_ALLOWED_EMAILS`, `INVOICES_GMAIL_ENABLED`. Deploy and install the add-on (`django_dcmn/crm/gmail_addon/README.md`).
-2. Check M4 with a test user on a ZZ TEST contact: own reply, no-reply sender, Reply-To, a new contact (its name starts with ZZ TEST), and the panel keeps the login. The test user sends nothing.
-3. Then put all managers into `CRM_GMAIL_ALLOWED_EMAILS`.
+1. Workspace administrator and Vlad: a company Workspace account owns the Apps Script project and a standard Google Cloud project (consent screen Internal). Vlad and the tester have company accounts and are Editors of the script. Django must run the release with the Gmail fixes of 21.12 (`feat/gmail-invoice-ready`): before it, the Gmail card does not open.
+2. Vlad: set up the script, find the client ID and set the variables as in `django_dcmn/crm/gmail_addon/README.md`: the `CRM_GMAIL_*` variables on `Django`, `INVOICES_GMAIL_ENABLED=True` on both services, `CRM_GMAIL_ALLOWED_EMAILS` = the tester only.
+3. Check with the tester on a ZZ TEST contact and order whose email is an external test mailbox from `INVOICES_TEST_EMAILS` (README, "Test on production with one person"). The tester sends nothing but the planned test invoice.
+4. Rollout: private Marketplace listing and admin install for the managers (README, "Roll out to the managers"), then all managers' primary addresses into `CRM_GMAIL_ALLOWED_EMAILS`.
 
-Back: `INVOICES_GMAIL_ENABLED=False`, or `CRM_GMAIL_ENABLED=False` for the whole sidebar.
+Back: `INVOICES_GMAIL_ENABLED=False` on both services hides the invoice buttons, or `CRM_GMAIL_ENABLED=False` on `Django` for the whole sidebar.
 
 ---
 

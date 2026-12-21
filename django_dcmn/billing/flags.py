@@ -200,9 +200,13 @@ def gates(is_test: bool) -> dict:
 
 
 def flag_hash() -> str:
-    """sha256 of the non-secret flags and of "secret present yes or no"."""
+    """sha256 of the non-secret flags and of "secret present yes or no".
+
+    Not INVOICES_GMAIL_ENABLED: only the web service reads it, and a value set on one service must not stop
+    every live send with config_split.
+    """
     values = [enabled(), mode(), environment(), test_only(), sorted(test_emails()), sources_allowed(),
-              zoho_writeback(), gmail_enabled(), emit_signals(), notify_emails(), location_ids(), webhook_url(),
+              zoho_writeback(), emit_signals(), notify_emails(), location_ids(), webhook_url(),
               bool(square_token()), bool(webhook_key()), len(pii_hash_salt()) >= PII_HASH_SALT_MIN]
     return hashlib.sha256(json.dumps(values).encode()).hexdigest()
 

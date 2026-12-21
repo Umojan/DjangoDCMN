@@ -221,17 +221,35 @@ class ContextTests(GmailCase):
         self.order()
         quote = self.order(GAQL_MODULE, Client_Name='ZZ TEST Jane')
         self.order(GAQL_MODULE, Client_Name='ZZ TEST Jane', Quote_Status='Completed')
-        for change in ({'INVOICES_ENABLED': 'off'}, {'INVOICES_GMAIL_ENABLED': 'off'}):
+        for change, message in (({'INVOICES_ENABLED': 'off'}, messages.OFF),
+                                ({'INVOICES_GMAIL_ENABLED': 'off'}, messages.GMAIL_OFF)):
             with self.subTest(change=change), override_settings(**change):
                 answer = self.context(orders=True)
                 self.assertEqual([row['id'] for row in answer['contacts']], [test['id']])
                 self.assertEqual([row['id'] for row in answer['records']], [quote['id']])
                 self.assertTrue(answer['records'][0]['actionable'])
                 self.assertNotIn('invoice_url', json.dumps(answer))
-                self.assertEqual(answer['invoices'], {'enabled': False, 'message': messages.OFF, 'pause_reason': ''})
-                self.assertFalse(answer['create_contact']['allowed'])
+                self.assertEqual(answer['invoices'], {'enabled': False, 'message': message, 'pause_reason': ''})
+                self.assertEqual(answer['create_contact'], {'allowed': False, 'message': message})
                 crm = self.post('crm_gmail_context', {'api_version': 'gm.v1', 'email': CLIENT}).json()
                 self.assertEqual((answer['contacts'], answer['records']), (crm['contacts'], crm['records']))
+
+    def test_an_apostille_phone_lead_is_found_by_its_other_email_field(self):
+        """Phone leads write the address to `Email`; the panel finds them by both fields, so does the sidebar."""
+        lead = self.order(Client_Email=None, Email=CLIENT)
+        self.order(Client_Email=None, Email='JANE@clients.test.example')
+        self.order(Client_Email='other@clients.test', Email=None)
+        real_search = type(self.crm)._search
+
+        def look_alikes(crm, module, params):   # Zoho's equals may return similar addresses: here every row
+            rows = [dict(row) for row in crm.records[module].values()]
+            return FakeResponse(200, {'data': rows}) if module == 'Apostille_Services' else real_search(crm, module, params)
+
+        with patch.object(type(self.crm), '_search', look_alikes):
+            answer = self.context(orders=True)
+
+        self.assertEqual([row['id'] for row in answer['records']], [lead['id']])
+        self.assertEqual(answer['records'][0]['invoice_url'], url_of('Apostille_Services', lead['id'], origin='gmail'))
 
     def test_a_pause_shows_at_once_and_keeps_the_links(self):
         self.contact()
@@ -400,11 +418,22 @@ class ContactTests(GmailCase):
                          (False, '7100000000000000555', 'Jane Doe'))
 
         self.crm.fail[('POST', 'Contacts')] = [duplicate]
-        with override_settings(INVOICES_TEST_ONLY='on'):
+        with override_settings(INVOICES_TEST_ONLY='on', INVOICES_TEST_EMAILS=CLIENT):
             answer = self.create(first_name='ZZ', last_name='TEST Jane', status=409)
             self.assertEqual((answer['detail'], answer['message']), ('test_only', messages.TEST_CONTACT))
 
-    @override_settings(INVOICES_TEST_ONLY='on')
+    @override_settings(INVOICES_TEST_ONLY='on', INVOICES_TEST_EMAILS='test@dcmn-test.example')
+    def test_test_only_needs_a_test_address(self):
+        """As in the panel: a ZZ TEST name alone never makes a production contact for a real client's address."""
+        self.assertRefused('test_email', first_name='ZZ', last_name='TEST Jane')
+        self.assertNoHttp()
+        self.assertEqual(self.context()['create_contact'], {'allowed': False, 'message': messages.TEST_EMAIL})
+        self.assertEqual(self.context(**{'from': 'test@dcmn-test.example'})['create_contact'],
+                         {'allowed': True, 'message': ''})
+        created = self.create(email='TEST@dcmn-test.example', first_name='ZZ', last_name='TEST Jane')
+        self.assertTrue(created['created'])
+
+    @override_settings(INVOICES_TEST_ONLY='on', INVOICES_TEST_EMAILS=CLIENT)
     def test_test_only(self):
         self.assertRefused('test_only')
         real = self.contact()
@@ -472,8 +501,8 @@ class AccessTests(GmailCase):
         for name in self.URLS:
             self.assertEqual(self.post(name, {}).status_code, 404)
 
-    def test_twelve_a_minute_per_person(self):
-        for _ in range(12):
+    def test_thirty_a_minute_per_person(self):
+        for _ in range(30):
             self.context(**{'from': MANAGER})
         self.assertEqual(self.context(**{'from': MANAGER}, status=429)['detail'], 'throttled')
 

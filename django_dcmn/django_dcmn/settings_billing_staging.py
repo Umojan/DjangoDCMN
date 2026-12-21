@@ -78,7 +78,7 @@ REST_FRAMEWORK = {
     'DEFAULT_THROTTLE_RATES': {
         'applications_burst': '5/min', 'applications_sustained': '20/hour', 'reviews_feedback': '10/hour',
         'quotes_burst': '5/min', 'quotes_sustained': '20/hour', 'crm_key': '120/min', 'crm_panel': '60/min',
-        'crm_gmail': '12/min', 'billing_panel': '60/min', 'billing_link': '60/min',
+        'crm_gmail': '30/min', 'billing_panel': '60/min', 'billing_link': '60/min',
     },
 }
 

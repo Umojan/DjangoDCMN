@@ -96,6 +96,8 @@ class BillingGmailPolicy(GmailPolicy):
     def __init__(self):
         self.crm = CrmGmailPolicy()
         self.mode = flags.effective_mode() if flags.gmail_enabled() else 'off'
+        # Invoices are on, only not from Gmail: the sidebar sends the manager to Zoho instead of saying "off".
+        self.off_message = messages.GMAIL_OFF if self.mode == 'off' and flags.effective_mode() != 'off' else messages.OFF
         self.test_only = flags.test_only()
         self.billed = frozenset(flags.sources_allowed()) if self.mode != 'off' else frozenset()
 
@@ -114,6 +116,11 @@ class BillingGmailPolicy(GmailPolicy):
             return self.crm.field_map(module)
         source_map = sources.SOURCE_MAPS[module]   # I-9 and Translation
         return {'client_name': source_map.name, 'email': source_map.email[0], 'contact_lookup': source_map.contact}
+
+    def email_fields(self, module: str) -> tuple[str, ...]:
+        """Billing's email fields too: a phone lead of Apostille has the address in `Email`, not `Client_Email`."""
+        source_map = sources.SOURCE_MAPS.get(module)
+        return tuple(dict.fromkeys((self.field_map(module)['email'], *(source_map.email if source_map else ()))))
 
     def visible(self, module: str, client_name: str) -> bool:
         if module == CONTACTS_MODULE:   # the home of every order, also when it can not be billed itself
@@ -150,7 +157,7 @@ class BillingGmailPolicy(GmailPolicy):
 def invoices_state(policy: BillingGmailPolicy) -> dict:
     """The invoice line of the sidebar; `message` is '' when nothing is to be said."""
     if policy.mode == 'off':
-        return {'enabled': False, 'message': messages.OFF, 'pause_reason': ''}
+        return {'enabled': False, 'message': policy.off_message, 'pause_reason': ''}
     paused, reason, _ = flags.paused()
     if paused:
         reason = reason or messages.NO_REASON
@@ -158,14 +165,17 @@ def invoices_state(policy: BillingGmailPolicy) -> dict:
     return {'enabled': True, 'message': messages.TEST_ONLY if policy.test_only else '', 'pause_reason': ''}
 
 
-def contact_refusal(policy: BillingGmailPolicy) -> Refusal | None:
-    """Why no Zoho contact can be created now."""
+def contact_refusal(policy: BillingGmailPolicy, email: str = '') -> Refusal | None:
+    """Why no Zoho contact can be created now, for this email if one is given."""
     if policy.mode == 'off':
-        return Refusal(409, 'off', messages.OFF)
+        return Refusal(409, 'off', policy.off_message)
     if policy.mode != 'live':
         return Refusal(409, 'dry_run', messages.DRY_RUN)
     if CONTACTS_MODULE not in policy.billed:
         return Refusal(409, 'module_not_allowed', messages.CONTACTS_OFF)
+    # Test only is a ZZ TEST name and a test address, as in the panel: no real client gets a test contact.
+    if policy.test_only and email and email.casefold() not in flags.test_emails():
+        return Refusal(409, 'test_email', messages.TEST_EMAIL)
     return None
 
 
@@ -204,7 +214,7 @@ class BillingGmailContextView(GmailContextView):
             found = self.of_email((data['query'] or sender or '').casefold(), orders=data['orders'])
         if found is None:
             return self.unavailable()
-        refusal = contact_refusal(self.policy)
+        refusal = contact_refusal(self.policy, sender or '')
         return Response({'ok': True, 'api_version': API_VERSION, 'sender': sender, **found,
                          'invoices': invoices_state(self.policy),
                          'create_contact': {'allowed': bool(sender) and refusal is None,
@@ -293,7 +303,7 @@ class BillingGmailContactView(GmailAPIView):
     def find_or_create(self, request, policy: BillingGmailPolicy, email: str, first: str, last: str
                        ) -> tuple[str, str, bool]:
         """(contact id, name, created). Not a single write when a contact has this email."""
-        refusal = contact_refusal(policy)
+        refusal = contact_refusal(policy, email)
         if refusal:
             raise refusal
         if not is_client(email):

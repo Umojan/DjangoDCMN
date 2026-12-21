@@ -217,7 +217,59 @@ test('a manual search sends the query', () => {
   assert.match(JSON.stringify(empty.context.findClient(click({}, {query: ' '}))), /Enter an email/);
   assert.equal(empty.requests.length, 0);
   const bad = setup({status: 400, response: {ok: false, message: 'Enter an email address or a Zoho record link.'}});
-  assert.match(JSON.stringify(bad.context.findClient(click({}, {query: 'jane'}))), /Zoho record link/);
+  const refused = JSON.stringify(bad.context.findClient(click({}, {query: 'jane'})));
+  assert.match(refused, /setNotification.*Zoho record link/);
+  assert.doesNotMatch(refused, /updateCard/);   // the search field stays
+});
+
+test('a button whose call fails keeps its card and says why', () => {
+  for (const [status, text] of [[429, /Too many/], [503, /Zoho is not answering/], [403, /does not have access/]]) {
+    const run = setup({status, response: {ok: false, message: status === 403 ? '' : text.source.replace(/\\/g, '')}});
+    const rendered = JSON.stringify(run.context.chooseContact(click({contactId: 'a', orders: '1'})));
+    assert.match(rendered, /setNotification/);
+    assert.match(rendered, text);
+    assert.doesNotMatch(rendered, /updateCard/);
+  }
+  const ok = JSON.stringify(setup({response: withOrders}).context.chooseContact(click({contactId: 'a', orders: '1'})));
+  assert.match(ok, /updateCard/);
+});
+
+// Google refuses a whole card when one of its buttons has no action, or two.
+function textButtons(node, found = []) {
+  if (Array.isArray(node)) {
+    node.forEach(item => textButtons(item, found));
+  } else if (node && typeof node === 'object') {
+    if (node.kind === 'newTextButton') {
+      found.push(node);
+    }
+    Object.values(node).forEach(value => textButtons(value, found));
+  }
+  return found;
+}
+
+test('every button has exactly one action', () => {
+  const form = {first_name: 'Jane', last_name: 'Roe', email: 'jane@example.test'};
+  const contact = {id: 'c', name: 'Jane Roe', record_url: 'https://crm.zoho.com/crm/org1/tab/Contacts/c'};
+  const cards = [
+    setup({response: withOrders}).context.onGmailMessage(event),
+    setup({response: withOrders}).context.chooseContact(click({contactId: 'a', orders: '1'})),
+    setup({response: found}).context.onGmailMessage(event),
+    setup({response: none}).context.onGmailMessage(event),
+    setup({response: none}).context.confirmNewClient(click({email: 'client@example.test', name: 'Jane Roe'})),
+    setup({response: {ok: true, created: true, contact, invoice_url: panel + '?module=Contacts&id=c'}})
+      .context.createClient(click({}, form)),
+    setup({response: {...found, records: Array.from({length: 20}, (_, i) => ({...records[0], id: String(i)})),
+      orders: true}}).context.chooseContact(click({contactId: 'a', orders: '1', recordPage: '0'}))
+  ];
+  let count = 0;
+  for (const card of cards) {
+    for (const button of textButtons(JSON.parse(JSON.stringify(card)))) {
+      const actions = button.calls.filter(([method]) => ['setOnClickAction', 'setOpenLink'].includes(method));
+      assert.equal(actions.length, 1, JSON.stringify(button.calls));
+      count += 1;
+    }
+  }
+  assert.ok(count > 10);
 });
 
 test('the new contact is sent as typed and opens nothing by itself', () => {

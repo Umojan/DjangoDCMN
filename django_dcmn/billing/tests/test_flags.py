@@ -246,6 +246,8 @@ class ControlTests(BillingTestCase):
                     self.assertFalse(flags.worker_hash_matches())
             with override_settings(SQUARE_ACCESS_TOKEN='another-token', INVOICES_ENABLED='True'):
                 self.assertTrue(flags.worker_hash_matches())   # a secret is never part of it
+            with override_settings(INVOICES_GMAIL_ENABLED='True'):
+                self.assertTrue(flags.worker_hash_matches())   # only the web reads it: one service may differ
             cache.delete(flags.WORKER_HASH_KEY)
             self.assertFalse(flags.worker_hash_matches())
         self.assertTrue(flags.worker_hash_matches())   # the fake environment is not checked

@@ -349,7 +349,7 @@ REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'].update({
     'quotes_sustained': '20/hour',
     'crm_key': '120/min',
     'crm_panel': '60/min',
-    'crm_gmail': '12/min',
+    'crm_gmail': '30/min',
 })
 
 # Each task checks its own flag first, so these entries are harmless while the features are off.
