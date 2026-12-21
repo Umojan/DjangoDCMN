@@ -86,9 +86,18 @@ def whatconverts_webhook(request):
     if request.method != 'POST':
         return JsonResponse({'error': 'Only POST requests allowed'}, status=405)
 
+    from ..services.whatconverts import safe_text
+
+    data = {}
     try:
         # Parse webhook data
         data = json.loads(request.body)
+        if not isinstance(data, dict):
+            logger.warning(f"❌ WhatConverts payload is a JSON {type(data).__name__}, not an object")
+            return JsonResponse({
+                'status': 'error',
+                'message': 'Invalid JSON payload'
+            }, status=400)
 
         logger.info("=" * 80)
         logger.info("📞 WhatConverts Webhook Received")
@@ -105,8 +114,8 @@ def whatconverts_webhook(request):
                 'reason': 'Not a phone call lead'
             })
 
-        # Filter 2: Ignore tracking page leads
-        landing_url = data.get('landing_url', '')
+        # Filter 2: Ignore tracking page leads (landing_url may be null or missing)
+        landing_url = safe_text(data.get('landing_url'))
         if '/tracking' in landing_url.lower():
             logger.info(f"⏭️ Skipping tracking page lead: {landing_url}")
             return JsonResponse({
@@ -151,7 +160,7 @@ def whatconverts_webhook(request):
             status=202,
         )
 
-    except json.JSONDecodeError as e:
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
         logger.error(f"❌ Invalid JSON: {e}")
         return JsonResponse({
             'status': 'error',
@@ -159,7 +168,7 @@ def whatconverts_webhook(request):
         }, status=400)
 
     except Exception as e:
-        logger.error(f"❌ Webhook processing error: {e}", exc_info=True)
+        logger.error(f"❌ Webhook processing error (lead {data.get('lead_id')}): {e}", exc_info=True)
         return JsonResponse({
             'status': 'error',
             'message': 'Internal processing error'

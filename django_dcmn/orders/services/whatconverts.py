@@ -4,9 +4,13 @@ WhatConverts integration service.
 Handles phone call lead processing, service detection, and duplicate matching.
 """
 
+import json
 import logging
-from datetime import datetime
-from typing import Dict, Optional, Tuple
+import re
+import traceback
+from datetime import datetime, timezone as dt_timezone
+from typing import Any, Dict, List, Optional, Tuple
+from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.db.models import Q
 
@@ -104,6 +108,17 @@ def detect_service_from_url(landing_url: str) -> Tuple[Optional[str], Optional[s
 # DUPLICATE DETECTION
 # =============================================================================
 
+# Fewer digits than this is not a phone number ('+1', an extension): matching on it with
+# __icontains would hit almost any record and swallow the call.
+MIN_PHONE_DIGITS = 7
+
+
+def _phone_digits(phone) -> str:
+    """Last 10 digits of a phone number, or '' when it has too few digits to match on."""
+    digits = ''.join(c for c in safe_text(phone) if c.isdigit())
+    return digits[-10:] if len(digits) >= MIN_PHONE_DIGITS else ''
+
+
 def find_duplicate_phone_lead(phone: str = None, email: str = None, service_type: str = None) -> Optional['PhoneCallLead']:
     """
     Check if a phone call lead already exists with the same contact info AND service type.
@@ -129,12 +144,18 @@ def find_duplicate_phone_lead(phone: str = None, email: str = None, service_type
 
     if phone:
         # Normalize phone (remove spaces, dashes, parentheses)
-        normalized_phone = ''.join(c for c in phone if c.isdigit())
+        normalized_phone = _phone_digits(phone)
         if normalized_phone:
-            query |= Q(contact_phone__icontains=normalized_phone[-10:])  # Match last 10 digits
+            query |= Q(contact_phone__icontains=normalized_phone)  # Match last 10 digits
 
     if email:
         query |= Q(contact_email__iexact=email)
+
+    # A phone with no usable digits ('Restricted', '+1') and no email: nothing to match on.
+    # Without this the service filter below would be the whole query and pick the pipeline's
+    # latest lead, so this call would overwrite someone else's lead and never reach Zoho.
+    if not query:
+        return None
 
     # CRITICAL: Filter by service type to avoid cross-service duplicates
     # FBI phone lead should NOT match I-9 phone lead even with same phone
@@ -181,9 +202,7 @@ def find_matching_order(phone: str = None, email: str = None, service_type: str 
         return None
 
     # Normalize phone
-    normalized_phone = None
-    if phone:
-        normalized_phone = ''.join(c for c in phone if c.isdigit())[-10:]
+    normalized_phone = _phone_digits(phone) if phone else None
 
     # List of order models to check
     order_models = [
@@ -222,103 +241,298 @@ def find_matching_order(phone: str = None, email: str = None, service_type: str 
 # =============================================================================
 # WHATCONVERTS WEBHOOK DATA PARSING
 # =============================================================================
+#
+# WhatConverts documents lead_analysis as an object of strings ({"Lead Summary": "...",
+# "Sentiment Detection": "...", "Intent Detection": "...", ...}) and every other field as a
+# plain string or number. Production does not always keep to it: lead_analysis has come as a
+# list (WhatConverts encodes an empty object as []), and fields can be null. Each of those used
+# to raise here, the webhook answered 500 and the call never reached Zoho. The helpers below
+# accept any JSON value and never raise; for documented payloads the result is the same.
+
+INT_FIELD_MAX = 2 ** 31 - 1  # IntegerField on Postgres
+
+# lead_analysis label -> (model field, rank): the documented label (rank 0) wins over an alias.
+_ANALYSIS_LABELS = {
+    'lead summary': ('lead_summary', 0),
+    'summary': ('lead_summary', 1),
+    'sentiment detection': ('sentiment', 0),
+    'sentiment': ('sentiment', 1),
+    'intent detection': ('intent', 0),
+    'intent': ('intent', 1),
+}
+# Keys of one lead_analysis item written as {"name": "Lead Summary", "value": "..."}.
+_ANALYSIS_NAME_KEYS = ('name', 'key', 'label', 'title', 'type', 'category', 'field')
+_ANALYSIS_VALUE_KEYS = ('value', 'result', 'text', 'content', 'answer', 'data', 'output')
+
+# Payload keys read as text (only used to name unexpected types in the warning).
+_TEXT_KEYS = (
+    'contact_name', 'contact_email_address', 'email_address', 'contact_email',
+    'contact_phone_number', 'phone_number', 'contact_phone', 'contact_company_name',
+    'play_recording', 'recording', 'lead_status', 'landing_url', 'lead_url',
+    'lead_source', 'lead_medium', 'lead_campaign', 'lead_keyword', 'gclid',
+    'city', 'state', 'zip', 'country',
+    'device_type', 'device_make', 'operating_system', 'browser', 'spotted_keywords',
+)
+
+# date_created is ISO 8601 UTC by the docs; these fallbacks are read as UTC too.
+_DATE_FORMATS = (
+    '%Y-%m-%d %H:%M:%S %Z',
+    '%m/%d/%Y %H:%M:%S',
+    '%m/%d/%Y %H:%M',
+    '%m/%d/%Y %I:%M:%S %p',
+    '%m/%d/%Y %I:%M %p',
+    '%Y-%m-%d',
+    '%m/%d/%Y',
+)
+
+
+def safe_text(value: Any) -> str:
+    """Any JSON value as text: '' for None, list items joined with ', ', no NUL (Postgres refuses it)."""
+    if value is None:
+        return ''
+    if isinstance(value, str):
+        text = value
+    elif isinstance(value, (list, tuple)):
+        text = ', '.join(part for part in (safe_text(item) for item in value) if part)
+    elif isinstance(value, dict):
+        text = json.dumps(value, ensure_ascii=False, default=str)
+    else:
+        text = str(value)
+    return text.replace('\x00', '')
+
+
+def safe_int(value: Any) -> Optional[int]:
+    """An int that fits an IntegerField, or None: 50, 50.0, '50', '50.5' -> 50; '', 'n/a', [], True -> None."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        if isinstance(value, str):
+            try:
+                number = int(value)
+            except ValueError:
+                number = int(float(value))
+        elif isinstance(value, (int, float)):
+            number = int(value)
+        else:
+            return None
+    except (ValueError, OverflowError):
+        return None
+    return number if -INT_FIELD_MAX - 1 <= number <= INT_FIELD_MAX else None
+
 
 def _parse_call_duration(data: Dict) -> Optional[int]:
     """Extract call duration in seconds from WhatConverts webhook data.
     WC sends: call_duration_seconds=52, call_duration="52 seconds"
     """
     # Prefer numeric seconds field
-    seconds = data.get('call_duration_seconds')
+    seconds = safe_int(data.get('call_duration_seconds'))
     if seconds is not None:
-        try:
-            return int(seconds)
-        except (ValueError, TypeError):
-            pass
+        return seconds
 
     # Fallback: parse human-readable "X minutes and Y seconds"
     duration_str = data.get('call_duration', '')
     if duration_str and isinstance(duration_str, str):
-        import re
         total = 0
-        m = re.search(r'(\d+)\s*minute', duration_str)
-        s = re.search(r'(\d+)\s*second', duration_str)
+        m = re.search(r'(\d{1,9})\s*minute', duration_str)
+        s = re.search(r'(\d{1,9})\s*second', duration_str)
         if m:
             total += int(m.group(1)) * 60
         if s:
             total += int(s.group(1))
-        return total if total > 0 else None
+        return safe_int(total) if total > 0 else None
 
     return None
 
 
-def parse_whatconverts_webhook(data: Dict) -> Dict:
-    """
-    Parse and normalize WhatConverts webhook data.
+def _parse_created_at(value: Any) -> Optional[datetime]:
+    """date_created as an aware datetime, or None when it is missing or unreadable."""
+    if value is None or isinstance(value, bool) or value == '':
+        return None
+    moment = None
+    if isinstance(value, (int, float)) or (
+        isinstance(value, str) and re.fullmatch(r'\s*\d{9,13}(\.\d+)?\s*', value)
+    ):
+        # Unix time, in seconds or milliseconds
+        try:
+            seconds = float(value)
+            moment = datetime.fromtimestamp(seconds / 1000 if seconds > 1e11 else seconds, tz=dt_timezone.utc)
+        except (ValueError, OverflowError, OSError):
+            return None
+    elif isinstance(value, str):
+        text = value.strip()
+        try:
+            moment = parse_datetime(text)
+        except ValueError:  # well formed but impossible, e.g. 2026-02-30
+            moment = None
+        for fmt in _DATE_FORMATS:
+            if moment is not None:
+                break
+            try:
+                moment = datetime.strptime(text, fmt)
+            except ValueError:
+                continue
+    if moment is not None and timezone.is_naive(moment):
+        moment = timezone.make_aware(moment, dt_timezone.utc)
+    return moment
 
-    Args:
-        data: Raw webhook payload from WhatConverts
 
-    Returns:
-        Dictionary with normalized phone lead data
-    """
+def _analysis_key(label: Any) -> str:
+    return re.sub(r'[\s_-]+', ' ', safe_text(label)).strip().casefold()
+
+
+def _json_container(text: str) -> Any:
+    """The object or list a string holds as JSON, else None."""
+    stripped = text.strip()
+    if not stripped or stripped[0] not in '[{':
+        return None
+    try:
+        decoded = json.loads(stripped)
+    except (ValueError, RecursionError):
+        return None
+    return decoded if isinstance(decoded, (dict, list)) else None
+
+
+def _analysis_pairs(value: Any, depth: int = 0) -> List[Tuple[Any, Any]]:
+    """(label, value) pairs of lead_analysis in any shape: an object; a list of {"name": ..., "value": ...}
+    or single-key objects; ["Label", "text"] pairs; "Label: text" strings; any of these as a JSON string."""
+    if depth > 4 or value is None:
+        return []
+    if isinstance(value, dict):
+        name = next((value[key] for key in _ANALYSIS_NAME_KEYS if isinstance(value.get(key), str)), None)
+        has_value = any(key in value for key in _ANALYSIS_VALUE_KEYS)
+        if name is not None and has_value and _analysis_key(name) in _ANALYSIS_LABELS:
+            return [(name, value)]
+        return list(value.items())
+    if isinstance(value, (list, tuple)):
+        if len(value) == 2 and isinstance(value[0], str) and _analysis_key(value[0]) in _ANALYSIS_LABELS:
+            return [(value[0], value[1])]
+        pairs = []
+        for item in value:
+            pairs.extend(_analysis_pairs(item, depth + 1))
+        return pairs
+    if isinstance(value, str):
+        decoded = _json_container(value)
+        if decoded is not None:
+            return _analysis_pairs(decoded, depth + 1)
+        pairs = []
+        for line in value.splitlines():
+            label, colon, text = line.partition(':')
+            if colon and _analysis_key(label) in _ANALYSIS_LABELS:
+                pairs.append((label, text.strip()))
+        return pairs
+    return []
+
+
+def _analysis_text(value: Any) -> str:
+    """The text of one lead_analysis entry; for {"name": ..., "value": ...} it is the value."""
+    if isinstance(value, dict):
+        key = next((key for key in _ANALYSIS_VALUE_KEYS if key in value), None)
+        if key is not None:
+            return safe_text(value[key])
+    return safe_text(value)
+
+
+def parse_lead_analysis(value: Any) -> Dict[str, str]:
+    """lead_summary, sentiment and intent from lead_analysis in whatever shape it came; '' when absent."""
+    found = {'lead_summary': '', 'sentiment': '', 'intent': ''}
+    ranks = {}
+    for label, item in _analysis_pairs(value):
+        target = _ANALYSIS_LABELS.get(_analysis_key(label))
+        if target is None:
+            continue
+        field, rank = target
+        text = _analysis_text(item)
+        if text.strip() and rank < ranks.get(field, len(_ANALYSIS_LABELS)):
+            found[field], ranks[field] = text, rank
+    return found
+
+
+def _lead_id(data: Any) -> str:
+    return safe_text(data.get('lead_id')) if isinstance(data, dict) else ''
+
+
+def _contact_fields(data: Dict) -> Dict:
+    return {
+        'contact_name': safe_text(data.get('contact_name')),
+        'contact_email': safe_text(
+            data.get('contact_email_address') or data.get('email_address') or data.get('contact_email')
+        ),
+        'contact_phone': safe_text(
+            data.get('contact_phone_number') or data.get('phone_number') or data.get('contact_phone')
+        ),
+        'contact_company': safe_text(data.get('contact_company_name')),
+    }
+
+
+def _unexpected_types(data: Dict, lead_score: Optional[int], created_at: Optional[datetime]) -> List[str]:
+    """'field=type' for each value that is not of its documented type (names only: no PII in logs)."""
+    odd = [f'{key}={type(data[key]).__name__}' for key in _TEXT_KEYS
+           if data.get(key) is not None and not isinstance(data[key], str)]
+    analysis = data.get('lead_analysis')
+    if analysis is not None and not isinstance(analysis, dict):
+        odd.append(f'lead_analysis={type(analysis).__name__}')
+    if lead_score is None and data.get('lead_score') not in (None, ''):
+        odd.append(f"lead_score={type(data['lead_score']).__name__}")
+    if created_at is None and data.get('date_created'):
+        odd.append(f"date_created={type(data['date_created']).__name__}")
+    return odd
+
+
+def _parse_payload(data: Dict, lead_id: str) -> Dict:
+    lead_score = safe_int(data.get('lead_score'))
+    created_at = _parse_created_at(data.get('date_created'))
+    odd = _unexpected_types(data, lead_score, created_at)
+    if odd:
+        logger.warning('WhatConverts lead %s: normalized unexpected values: %s', lead_id, ', '.join(odd))
+
     # Extract AI analysis
-    lead_analysis = data.get('lead_analysis', {})
-
-    # Parse datetime
-    created_at = None
-    if data.get('date_created'):
-        created_at = parse_datetime(data['date_created'])
+    analysis = parse_lead_analysis(data.get('lead_analysis'))
 
     # Detect service from Lead URL (more accurate than landing page)
-    landing_url = data.get('landing_url', '')
-    lead_url = data.get('lead_url', '')
+    landing_url = safe_text(data.get('landing_url'))
+    lead_url = safe_text(data.get('lead_url'))
     detected_service, zoho_module = detect_service_from_url(lead_url or landing_url)
 
-    parsed = {
+    return {
         # Identifiers
-        'whatconverts_lead_id': str(data.get('lead_id', '')),
+        'whatconverts_lead_id': lead_id,
 
         # Contact info
-        'contact_name': data.get('contact_name', ''),
-        'contact_email': data.get('contact_email_address') or data.get('email_address') or data.get('contact_email') or '',
-        'contact_phone': data.get('contact_phone_number') or data.get('phone_number') or data.get('contact_phone') or '',
-        'contact_company': data.get('contact_company_name', ''),
+        **_contact_fields(data),
 
         # Call details
         'call_duration': _parse_call_duration(data),
-        'call_recording_url': data.get('play_recording') or data.get('recording') or None,
-        'lead_score': int(data['lead_score']) if data.get('lead_score') is not None else None,
-        'lead_status': data.get('lead_status', ''),
+        'call_recording_url': safe_text(data.get('play_recording') or data.get('recording')) or None,
+        'lead_score': lead_score,
+        'lead_status': safe_text(data.get('lead_status')),
 
         # Service detection
         'detected_service': detected_service or '',
         'landing_url': landing_url,
-        'lead_url': data.get('lead_url', ''),
+        'lead_url': lead_url,
 
         # Attribution
-        'source': data.get('lead_source', ''),
-        'medium': data.get('lead_medium', ''),
-        'campaign': data.get('lead_campaign', ''),
-        'keyword': data.get('lead_keyword', ''),
-        'gclid': data.get('gclid', ''),
+        'source': safe_text(data.get('lead_source')),
+        'medium': safe_text(data.get('lead_medium')),
+        'campaign': safe_text(data.get('lead_campaign')),
+        'keyword': safe_text(data.get('lead_keyword')),
+        'gclid': safe_text(data.get('gclid')),
 
         # Location
-        'city': data.get('city', ''),
-        'state': data.get('state', ''),
-        'zip_code': data.get('zip', ''),
-        'country': data.get('country', ''),
+        'city': safe_text(data.get('city')),
+        'state': safe_text(data.get('state')),
+        'zip_code': safe_text(data.get('zip')),
+        'country': safe_text(data.get('country')),
 
         # Device
-        'device_type': data.get('device_type', ''),
-        'device_make': data.get('device_make', ''),
-        'operating_system': data.get('operating_system', ''),
-        'browser': data.get('browser', ''),
+        'device_type': safe_text(data.get('device_type')),
+        'device_make': safe_text(data.get('device_make')),
+        'operating_system': safe_text(data.get('operating_system')),
+        'browser': safe_text(data.get('browser')),
 
         # AI Analysis
-        'lead_summary': lead_analysis.get('Lead Summary', ''),
-        'sentiment': lead_analysis.get('Sentiment Detection', ''),
-        'intent': lead_analysis.get('Intent Detection', ''),
-        'spotted_keywords': data.get('spotted_keywords', ''),
+        **analysis,
+        'spotted_keywords': safe_text(data.get('spotted_keywords')),
 
         # Raw data
         'raw_webhook_data': data,
@@ -330,7 +544,62 @@ def parse_whatconverts_webhook(data: Dict) -> Dict:
         'whatconverts_created_at': created_at,
     }
 
+
+def _minimal_payload(data: Any, lead_id: str) -> Dict:
+    """Only the contact fields: enough to save the call and send it to Zoho when the full parse fails."""
+    return {
+        'whatconverts_lead_id': lead_id,
+        **_contact_fields(data if isinstance(data, dict) else {}),
+        'detected_service': '',
+        'landing_url': '',
+        'zoho_module': '',
+        'raw_webhook_data': data,
+    }
+
+
+def _fit_to_model(parsed: Dict, lead_id: str) -> Dict:
+    """Cut text longer than its column: Postgres refuses it, and the call would be lost."""
+    from ..models import PhoneCallLead
+
+    for name, value in parsed.items():
+        max_length = getattr(PhoneCallLead._meta.get_field(name), 'max_length', None)
+        if isinstance(value, str) and max_length and len(value) > max_length:
+            parsed[name] = value[:max_length]
+            logger.warning(
+                'WhatConverts lead %s: %s cut from %d to %d characters', lead_id, name, len(value), max_length
+            )
     return parsed
+
+
+def _where(exc: BaseException) -> str:
+    frames = traceback.extract_tb(exc.__traceback__)
+    return f'{frames[-1].name}:{frames[-1].lineno}' if frames else '?'
+
+
+def parse_whatconverts_webhook(data: Dict) -> Dict:
+    """
+    Parse and normalize WhatConverts webhook data.
+
+    Never raises: a value of an unexpected type is normalized (logged by field name with the lead id,
+    no PII), and if the parse fails anyway the call still comes back with its contact fields, so it is
+    saved and synced. raw_webhook_data is the payload exactly as received.
+
+    Args:
+        data: Raw webhook payload from WhatConverts
+
+    Returns:
+        Dictionary with normalized phone lead data
+    """
+    lead_id = _lead_id(data)
+    try:
+        parsed = _parse_payload(data, lead_id)
+    except Exception as exc:
+        logger.warning(
+            'WhatConverts lead %s: parse failed (%s at %s), saving the contact fields only',
+            lead_id, type(exc).__name__, _where(exc),
+        )
+        parsed = _minimal_payload(data, lead_id)
+    return _fit_to_model(parsed, lead_id)
 
 
 # =============================================================================
