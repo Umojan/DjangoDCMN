@@ -4,7 +4,7 @@ import base64
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from django.conf import settings
 from django.contrib import admin
@@ -41,6 +41,37 @@ class FreshLoginTests(BillingTestCase):
 
     def test_a_login_without_a_session_is_no_error(self):
         user_logged_in.send(sender=None, request=None, user=make_user())
+
+
+class StaleLoginFormTests(BillingTestCase):
+    """A double click on Create Invoice opens two login windows; the first login makes the form of the second stale."""
+
+    PAGE = '/billing/panel/?module=Apostille_Services&id=1'
+
+    def setUp(self):
+        super().setUp()
+        self.browser = Client(enforce_csrf_checks=True)
+
+    def send(self, token, user, page=PAGE):
+        return self.browser.post(f'{LOGIN}?{urlencode({"next": page})}', {
+            'username': user.username, 'password': PASSWORD, 'next': page, 'csrfmiddlewaretoken': token})
+
+    def token(self) -> str:
+        return str(self.browser.get(LOGIN).context['csrf_token'])
+
+    def test_the_second_window_goes_on_to_the_page(self):
+        user, first, second = make_user('owner'), self.token(), self.token()
+        for token in (first, second):
+            answer = self.send(token, user)
+            self.assertEqual((answer.status_code, answer.headers.get('Location')), (302, self.PAGE))
+
+    def test_everything_else_is_still_refused(self):
+        user, token = make_user('owner'), self.token()
+        self.assertEqual(self.send('x' * 64, user).status_code, 403)                    # nobody is signed in
+        self.assertEqual(self.send(token, user).status_code, 302)
+        for page in ('https://evil.example/', '//evil.example/', ''):
+            self.assertEqual(self.send(token, user, page).status_code, 403, page)
+        self.assertEqual(self.browser.post('/admin/logout/', {}).status_code, 403)      # not the login form
 
 
 class LoginLimitTests(BillingTestCase):

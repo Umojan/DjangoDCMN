@@ -408,6 +408,7 @@ INSTALLED_APPS += ['billing']
 
 # First the login limit (billing/security.py): it refuses and loads no users.
 AUTHENTICATION_BACKENDS = ['billing.security.LoginLimitBackend', 'django.contrib.auth.backends.ModelBackend']
+CSRF_FAILURE_VIEW = 'billing.security.csrf_failure'
 # The counters of the login limit: the same Redis, 2 seconds, so a Redis that hangs can not hold a login. The timeouts
 # are in the URL: django_redis shares one pool per URL, and OPTIONS here would get (or change) the pool of 'default'.
 CACHES['login'] = {**CACHES['default'], 'LOCATION': CACHES['default']['LOCATION'] + (

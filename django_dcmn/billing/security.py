@@ -9,7 +9,11 @@ from django.contrib.admin.forms import AdminAuthenticationForm
 from django.contrib.auth.signals import user_logged_in, user_login_failed
 from django.core.cache import caches
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.http import HttpResponseRedirect
+from django.urls import reverse
 from django.utils.connection import ConnectionProxy
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.csrf import csrf_failure as forbidden
 
 from quotes.antispam import client_ip
 
@@ -22,6 +26,16 @@ MAX_FAILURES = 10                    # one user name from one address
 MAX_FAILURES_WIDE = 50               # one user name from everywhere; one address with every name
 FAILURES_WINDOW_S = 600
 CLOCK_SKEW_S = 60   # the web service may run on more than one machine
+
+
+def csrf_failure(request, reason=''):
+    """CSRF_FAILURE_VIEW. A login makes every other open login form stale (a double click on Create Invoice opens two):
+    whoever is signed in by then goes on to the page instead of a 403."""
+    page = request.GET.get('next', '')
+    if (request.path == reverse('admin:login') and request.user.is_authenticated and request.user.is_staff
+            and url_has_allowed_host_and_scheme(page, {request.get_host()}, require_https=request.is_secure())):
+        return HttpResponseRedirect(page)
+    return forbidden(request, reason)
 
 
 def login_is_fresh(request) -> bool:
