@@ -83,22 +83,22 @@ def _linked_elsewhere(link, module: str, record_ids: list[str]) -> set[str]:
                .values_list('target_record_id', flat=True))
 
 
-def _client_criteria(spec: ServiceSpec, facts: Facts) -> str | None:
-    """Zoho search criteria for this client's records: email (I-9: phone)."""
-    if spec.search_by == 'phone':
-        values = [v for v in (facts.client.get('phone_e164'), facts.client.get('phone_raw')) if v]
-        names = [spec.client.phone] if spec.client.phone else []
-    else:
-        values = [facts.client.get('email')] if facts.client.get('email') else []
-        names = list(spec.client.emails)
-    terms = [f'({name}:equals:{zoho.criteria_value(value)})' for name in names for value in dict.fromkeys(values)]
+def _client_criteria(spec: ServiceSpec, facts: Facts, every: bool = False) -> str | None:
+    """Zoho search criteria for this client's records: email (I-9: phone). `every`: both, as a caller has no email.
+    Zoho compares the digits of a phone, whatever its format."""
+    pairs = []
+    if every or spec.search_by != 'phone':
+        pairs += [(name, facts.client.get('email')) for name in spec.client.emails]
+    if every or spec.search_by == 'phone':
+        pairs += [(spec.client.phone, facts.client.get(key)) for key in ('phone_e164', 'phone_raw')]
+    terms = [f'({name}:equals:{zoho.criteria_value(value)})' for name, value in dict.fromkeys(pairs) if name and value]
     if not terms:
         return None
     return terms[0] if len(terms) == 1 else f'({"or".join(terms)})'
 
 
-def _search_client(spec: ServiceSpec, facts: Facts, budget: Budget) -> list[dict]:
-    criteria = _client_criteria(spec, facts)
+def _search_client(spec: ServiceSpec, facts: Facts, budget: Budget, every: bool = False) -> list[dict]:
+    criteria = _client_criteria(spec, facts, every)
     if criteria is None:
         return []
     return zoho.search(spec.module, criteria, per_page=SEARCH_PER_PAGE, timeout=budget.timeout())
@@ -209,7 +209,7 @@ def candidates_for(link, spec: ServiceSpec, facts: Facts, source, budget: Budget
     also the cards of the client's other quotes and orders (where a manager may move a lead to)."""
     created_name = created_field(spec.module)
     items = _phone_lead_candidates(link, spec, source, budget, created_name)
-    found = _search_client(spec, facts, budget) if found is None else found
+    found = _search_client(spec, facts, budget, every) if found is None else found
     seen = {item['id'] for item in items}
     linked = _linked_elsewhere(link, spec.module, [str(r.get('id')) for r in found]) if found else set()
     for record in found:

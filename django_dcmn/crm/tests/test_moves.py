@@ -815,6 +815,22 @@ class CarriedValuesTests(MoveCase):
         self.move(APOSTILLE, card['id'], 'fbi')
         self.assertEqual(self.only(DEALS)['Email_1'], 'caller@example.com')
 
+    def test_a_caller_without_an_email_is_known_by_the_phone(self):
+        for source, field in ((DEALS, 'Stage'), (GAQL_MODULE, 'GET_A_QUOTE_LEADS')):
+            with self.subTest(source=source):
+                name = {'Deal_Name': 'Call', 'Name1': 'ZZ TEST Caller'} if source == DEALS else {'Client_Name': 'ZZ TEST Caller'}
+                phone = sources.SOURCE_FIELD_MAPS[source]['phone']
+                card = self.crm.add(source, **name, **{phone: '+12025550168', field: 'Phone Call Received'})
+                there = self.by_hand(APOSTILLE, Phone_Number='(202) 555-0168', Created_Time=timezone.now().isoformat())
+                self.by_hand(APOSTILLE, Phone_Number='(202) 555-0199', Created_Time=timezone.now().isoformat())
+
+                asked = self.move(source, card['id'], 'apostille')
+
+                self.assertEqual([c['id'] for c in asked['results'][0]['candidates']], [there['id']])
+                self.move(source, card['id'], 'apostille', choice=there['id'])
+                self.assertEqual((len(self.crm.records[APOSTILLE]), self.crm.records[source]), (2, {}))
+                self.crm.records[APOSTILLE].clear()
+
     def test_a_confirmed_client_is_tracked_in_the_fbi_pipeline(self):
         for tracking_id in ('AAAA111122', ''):
             with self.subTest(tracking_id=tracking_id):
