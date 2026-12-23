@@ -6,6 +6,7 @@ Only steps 1–4 can adopt automatically; 5–6 (and 3–4 with ENGINE_ADOPTION=
 """
 
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -83,14 +84,27 @@ def _linked_elsewhere(link, module: str, record_ids: list[str]) -> set[str]:
                .values_list('target_record_id', flat=True))
 
 
+def _phone_formats(client: dict) -> list[str]:
+    """The client's phone as managers, forms and WhatConverts write it. The phone of Embassy cards is a text field, which
+    Zoho compares letter by letter; in a phone field one format would do (checked live 2026-12-23)."""
+    formats = [value for value in (client.get('phone_e164'), client.get('phone_raw')) if value]
+    digits = re.sub(r'\D', '', formats[-1]) if formats else ''
+    us = digits[1:] if len(digits) == 11 and digits[0] == '1' else digits
+    if len(us) == 10:
+        area, start, end = us[:3], us[3:6], us[6:]
+        formats += [f'+1{us}', us, f'1{us}', f'({area}) {start}-{end}', f'{area}-{start}-{end}']
+    elif digits:
+        formats += [f'+{digits}', digits]
+    return list(dict.fromkeys(formats))
+
+
 def _client_criteria(spec: ServiceSpec, facts: Facts, every: bool = False) -> str | None:
-    """Zoho search criteria for this client's records: email (I-9: phone). `every`: both, as a caller has no email.
-    Zoho compares the digits of a phone, whatever its format."""
+    """Zoho search criteria for this client's records: email (I-9: phone). `every`: both, as a caller has no email."""
     pairs = []
     if every or spec.search_by != 'phone':
         pairs += [(name, facts.client.get('email')) for name in spec.client.emails]
     if every or spec.search_by == 'phone':
-        pairs += [(spec.client.phone, facts.client.get(key)) for key in ('phone_e164', 'phone_raw')]
+        pairs += [(spec.client.phone, value) for value in _phone_formats(facts.client)]
     terms = [f'({name}:equals:{zoho.criteria_value(value)})' for name, value in dict.fromkeys(pairs) if name and value]
     if not terms:
         return None

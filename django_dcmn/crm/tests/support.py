@@ -103,9 +103,10 @@ def _unescape(value: str) -> str:
     return re.sub(r'\\(.)', r'\1', value)
 
 
-def _same(name: str, stored, value: str) -> bool:
-    """Zoho compares the digits of a phone, with or without +1 (checked live 2026-12-23)."""
-    if 'Phone' in name and stored:
+def _same(module: str, name: str, stored, value: str) -> bool:
+    """Zoho compares the digits of a phone field, with or without +1; the one of Embassy is a text field (checked live
+    2026-12-23)."""
+    if 'Phone' in name and stored and module != 'Embassy_Legalization':
         return re.sub(r'\D', '', stored)[-10:] == re.sub(r'\D', '', value)[-10:]
     return stored == value
 
@@ -230,7 +231,7 @@ class FakeCrm:
         else:
             terms = [(name, _unescape(value)) for name, value in _CRITERION.findall(params.get('criteria', ''))]
         found = [copy.deepcopy(record) for record in self.records[module].values()
-                 if any(_same(name, record.get(name), value) for name, value in terms)]
+                 if any(_same(module, name, record.get(name), value) for name, value in terms)]
         return FakeResponse(200, {'data': found}) if found else FakeResponse(204)
 
     def _create(self, module: str, data: dict) -> FakeResponse:

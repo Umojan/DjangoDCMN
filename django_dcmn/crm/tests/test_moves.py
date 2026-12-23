@@ -831,6 +831,16 @@ class CarriedValuesTests(MoveCase):
                 self.assertEqual((len(self.crm.records[APOSTILLE]), self.crm.records[source]), (2, {}))
                 self.crm.records[APOSTILLE].clear()
 
+    def test_the_phone_of_an_embassy_card_in_any_format(self):
+        for typed in ('+12025550168', '2025550168', '12025550168', '(202) 555-0168', '202-555-0168'):
+            with self.subTest(typed=typed):
+                card = self.crm.add(DEALS, Deal_Name='Call', Name1='ZZ TEST Caller', Phone='+1 202 555 0168',
+                                    Stage='Phone Call Received')
+                there = self.by_hand('Embassy_Legalization', Phone=typed, Created_Time=timezone.now().isoformat())
+                asked = self.move(DEALS, card['id'], 'embassy')
+                self.assertEqual([c['id'] for c in asked['results'][0].get('candidates', [])], [there['id']])
+                self.crm.records['Embassy_Legalization'].clear()
+
     def test_a_confirmed_client_is_tracked_in_the_fbi_pipeline(self):
         for tracking_id in ('AAAA111122', ''):
             with self.subTest(tracking_id=tracking_id):
