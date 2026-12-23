@@ -10,12 +10,15 @@ import re
 
 from django import forms
 
+from .. import moves
 from ..registry import REGISTRY
 
 MULTI_ACTIONS = ('create', 'preview')
 LINE_ACTIONS = ('create', 'preview', 'link', 'create_new', 'create_again', 'dismiss')
+MOVE_ACTIONS = ('move', 'move_new', 'move_into')     # `move`, `move_new`, `move_into:<service>:<record id>`
 SERVICE_CHOICES = [(key, spec.label) for key, spec in REGISTRY.items()]
 ZOHO_ID = re.compile(r'^\d{1,32}$')
+LEAD = re.compile(r'^\w{1,64}:\d{1,32}$')          # `<Zoho module>:<record id>`, crm.moves.Lead.value
 
 
 class PanelActionForm(forms.Form):
@@ -29,11 +32,15 @@ class PanelActionForm(forms.Form):
     include_suggested = forms.BooleanField(required=False)
     force_spam = forms.BooleanField(required=False)
     owner_id = forms.RegexField(ZOHO_ID, required=False)
+    move_lead = forms.RegexField(LEAD, required=False)
+    move_to = forms.ChoiceField(choices=[('', ''), *moves.TARGETS.items()], required=False)
 
     def clean(self):
         data = super().clean()
         action, _, rest = str(data.get('op') or '').partition(':')
         service, _, record_id = rest.partition(':')
+        if action in MOVE_ACTIONS:
+            return self._clean_move(data, action, record_id)
         if action not in LINE_ACTIONS or (not service and action not in MULTI_ACTIONS):
             raise forms.ValidationError('Unknown action.')
         if service and service not in REGISTRY:
@@ -49,6 +56,15 @@ class PanelActionForm(forms.Form):
             raise forms.ValidationError('Pick the record to link.')
         if data.get('stage') and len(data['service_keys']) != 1:
             raise forms.ValidationError('A stage can be chosen for one service at a time.')
+        return data
+
+    def _clean_move(self, data: dict, action: str, record_id: str) -> dict:
+        if not data.get('move_lead') or not data.get('move_to'):
+            raise forms.ValidationError('Pick the pipeline to move the lead to. Nothing was moved.')
+        if action == 'move_into' and not ZOHO_ID.match(record_id):
+            raise forms.ValidationError('Pick the card to move the lead into.')
+        data.update(action=action, service_keys=[data['move_to']], link_id='',
+                    choice={'move': '', 'move_new': 'new', 'move_into': record_id}[action])
         return data
 
     def mode(self) -> str:

@@ -229,5 +229,7 @@ class ModuleMapTests(PipelineTestCase):
             from crm.registry import REGISTRY
 
             for key, module in phone_match.SERVICE_TARGET_MODULES.items():
+                if key == 'fbi':        # a lead for an FBI check is an apostille lead; Deals holds paid orders
+                    key = 'apostille'
                 self.assertEqual(REGISTRY[key].module, module, key)
                 self.assertEqual(REGISTRY[key].tab, phone_match.PHONE_LEAD_MODULES.get(module, (REGISTRY[key].tab,))[0])

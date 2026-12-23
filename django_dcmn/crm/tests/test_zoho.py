@@ -133,6 +133,50 @@ class CreateOnceTests(ZohoTestCase):
         self.assertEqual(zoho.criteria_value('a(b),c\\d'), 'a\\(b\\)\\,c\\\\d')
 
 
+class MoveCallTests(ZohoTestCase):
+    """The calls of a lead move: files, related lists, the delete and the list of sent emails."""
+
+    def test_sent_emails_of_every_page(self):
+        mail = lambda day: {'time': f'2026-12-{day}T10:00:00-05:00', 'subject': f'Mail {day}'}
+        self.http.queue(
+            FakeResponse(200, {'Emails': [mail(20)], 'info': {'more_records': True, 'next_index': 'abc'}}),
+            FakeResponse(200, {'Emails': [mail(19)], 'info': {'more_records': False}}))
+
+        self.assertEqual(zoho.sent_emails(MODULE, '7'), ['2026-12-20 · Mail 20', '2026-12-19 · Mail 19'])
+        self.assertEqual([call.params for call in self.http.calls], [{}, {'index': 'abc'}])
+
+        self.http.queue(item_error('NO_PERMISSION', status_code=403))
+        self.assertEqual(zoho.sent_emails(MODULE, '7'), [])
+
+    def test_related_lists_are_read_to_the_end_or_not_at_all(self):
+        self.http.queue(FakeResponse(200, {'data': [{'id': '1'}], 'info': {'more_records': True}}),
+                        FakeResponse(200, {'data': [{'id': '2'}], 'info': {'more_records': False}}),
+                        FakeResponse(204))
+        self.assertEqual([n['id'] for n in zoho.related(MODULE, '7', 'Notes')], ['1', '2'])
+        self.assertEqual(zoho.related(MODULE, '7', 'Notes'), [])
+        self.http.queue(*[FakeResponse(200, {'data': [{'id': '1'}], 'info': {'more_records': True}})] * 10)
+        with self.assertRaises(ZohoPermanentError):
+            zoho.related(MODULE, '7', 'Notes')
+
+    def test_delete_fires_no_workflow_and_accepts_a_record_already_gone(self):
+        self.http.queue(success('7', 200))
+        zoho.delete(MODULE, '7')
+        self.assertEqual((self.http.calls[0].method, self.http.calls[0].params), ('DELETE', {'wf_trigger': 'false'}))
+        self.http.queue(item_error('INVALID_DATA'), FakeResponse(204))
+        zoho.delete(MODULE, '7')
+        self.http.queue(item_error('NO_PERMISSION', status_code=403), FakeResponse(200, {'data': [{'id': '7'}]}))
+        with self.assertRaises(ZohoPermanentError):
+            zoho.delete(MODULE, '7')
+
+    def test_a_file_travels_as_bytes(self):
+        self.http.queue(FakeResponse(200, content=b'%PDF'), success('9', 200))
+        content = zoho.download(MODULE, '7', '8')
+        zoho.attach_file('Deals', '10', 'scan.pdf', content)
+        upload = self.http.calls[1]
+        self.assertEqual((upload.files, upload.json), ({'file': ('scan.pdf', b'%PDF')}, None))
+        self.assertTrue(upload.url.endswith('/Deals/10/Attachments'))
+
+
 class TagTests(ZohoTestCase):
     def test_add_tags_never_creates_tags(self):
         self.http.queue(success('5001', status_code=200))

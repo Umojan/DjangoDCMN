@@ -63,6 +63,7 @@ ALLOWED_ORDERS_IMPORTS = {
     'orders.services.attribution': {'clean_attribution_data', 'build_zoho_attribution_payload',
                                     'extract_attribution_from_request', 'ATTRIBUTION_FIELD_MAP'},
     'orders.utils': {'generate_tid'},
+    'orders.constants': {'STAGE_DEFS'},
     'orders.tasks': {'send_tracking_email_task'},
     # FbiApostilleOrder, MarriageOrder: `.is_paid` of a website order (billing DESIGN §5.7, read only).
     'orders.models': {'Track', 'ZohoSyncJob', 'PhoneCallLead', 'QuoteRequest', 'FbiApostilleOrder', 'MarriageOrder'},
@@ -211,7 +212,8 @@ class EndToEnd(EngineTestCase):
         quote = made['quote']
         self.assertEqual(quote.sync_status, 'synced')
         made['suspect'] = self.submit(suspect=True)                       # GAQL + spam tag + "possible spam" Note
-        self.click(quote, ['*'], trigger='create_all')                    # the remaining line (translation)
+        self.click(quote, ['*'], trigger='create_all')                    # nothing: translation is in the apostille lead
+        self.click(quote, ['translation'])                                # a manager splits it off
         self.click(quote, ['embassy'], caller='panel', trigger='panel_add')   # a manager line, queued
         self.crm.fail[('POST', REGISTRY['i9'].module)].append(FakeResponse(400, {'data': [{
             'code': 'DUPLICATE_DATA', 'status': 'error', 'details': {'api_name': KEY_FIELD}}]}))

@@ -185,7 +185,8 @@ class StatusTests(ApiTestCase):
         (line,) = body['lines']
         self.assertEqual({k: v for k, v in line.items() if k != 'done_by'}, {
             'service': 'apostille', 'label': 'Apostille', 'requested': True, 'state': 'created',
-            'target_url': link.target_url, 'candidates': [], 'link_id': link.pk})
+            'target_url': link.target_url, 'candidates': [], 'link_id': link.pk, 'carried_by': '',
+            'lead_state': 'created'})
         self.assertRegex(line['done_by'], r'^button · \d{1,2} \w{3} \d{2}:\d{2}$')
         self.assertEqual(body['message'], '1 of 1 services are in Zoho.')
         writes = len(self.zoho_writes())

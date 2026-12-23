@@ -8,7 +8,7 @@ from crm.testing import NoNetworkTestCase
 from quotes import contract
 from quotes.intake import RequestMeta, attribution_from_body, save_submission
 from quotes.render import (
-    LINES_MORE_IN_NOTES, MORE_IN_NOTES, comments_text, lines_text, price_text, receipt_text,
+    LINES_MORE_IN_NOTES, MORE_IN_NOTES, comments_text, line_status, lines_text, price_text, receipt_text,
 )
 from quotes.tests.test_contract import load_fixture, make_body, normalised
 
@@ -94,7 +94,7 @@ class LinesTextTests(NoNetworkTestCase):
         self.assertEqual(lines_text(quote), '\n'.join([
             '1. Apostille — FBI background check → Spain · FBI PDF: yes · 1 document · from $125 + $25/doc — REQUESTED',
             '2. Translation (add-on of Apostille) — English → Spanish · Traducción jurada · price after free review'
-            ' — REQUESTED',
+            ' — WITH THE APOSTILLE LEAD',
         ]))
 
         quote = saved(load_fixture('max_11_services')['body'])
@@ -123,13 +123,14 @@ class LinesTextTests(NoNetworkTestCase):
             'fingerprinting': 'FAILED',
             'mobile-notary': 'SETUP CHANGED',
             'ron': 'DISMISSED',
-            'office-notary': 'SUGGESTED',
             'i9': 'REQUESTED (Zoho record deleted)',
             'other': 'NO PIPELINE (handle from the quote)',
         }
         for key, status in expected.items():
             with self.subTest(service=key):
                 self.assertTrue(rows[key].endswith(f' — {status}'), rows[key])
+        self.assertIn(' — WITH THE APOSTILLE LEAD → Apostille Services', rows['office-notary'])   # the older one
+        self.assertEqual(line_status('office-notary', links['office-notary']), 'SUGGESTED')
         self.assertLessEqual(len(lines_text(quote, links)), 2000)
 
         short = lines_text(quote, links, limit=600)
@@ -137,19 +138,19 @@ class LinesTextTests(NoNetworkTestCase):
         self.assertTrue(short.endswith(LINES_MORE_IN_NOTES))
         self.assertIn(' — CREATED → Apostille Services (26 Nov, intake)', short)
 
-    def test_implied_service_is_suggested(self):
+    def test_an_fbi_check_is_in_the_apostille_lead(self):
         body = make_body(services=[{'service': 'fbi', 'position': 1, 'source': 'user',
                                     'answers': {'apostille': 'yes', 'where': 'dc', 'people': 2}}])
         quote = saved(body)
 
         self.assertEqual(lines_text(quote).splitlines(), [
-            '1. FBI Background Check — DC office · apostille needed: yes · 2 people — REQUESTED',
-            'Suggested: Apostille (client said the FBI report needs an apostille)',
+            '1. FBI Background Check — DC office · apostille needed: yes · 2 people — WITH THE APOSTILLE LEAD',
         ])
-        self.assertIn('Suggested: Apostille (client said the FBI report needs an apostille)', comments_text(quote))
+        self.assertNotIn('Suggested', comments_text(quote))
         created = {'apostille': ServiceLink(state='created', target_module='Apostille_Services', trigger='button',
                                             done_at=datetime(2026, 11, 27, 15, 0, tzinfo=UTC))}
-        self.assertTrue(lines_text(quote, created).endswith(' — CREATED → Apostille Services (27 Nov, button)'))
+        self.assertTrue(lines_text(quote, created).endswith(
+            ' — WITH THE APOSTILLE LEAD → Apostille Services (27 Nov)'))
 
 
 class PriceTests(NoNetworkTestCase):

@@ -94,6 +94,8 @@ def make_link(quote: QuoteSubmission, service: str, *, seq: int = 1, **fields) -
         target_module=REGISTRY[service].module, **values)
 
 
+ACTIVITY_LISTS = {'Tasks': ('Tasks', False), 'Tasks_History': ('Tasks', True), 'Calls': ('Calls', False),
+                  'Calls_History': ('Calls', True), 'Events': ('Events', False), 'Events_History': ('Events', True)}
 _CRITERION = re.compile(r'\((\w+):equals:((?:\\.|[^\\)])*)\)')
 
 
@@ -103,12 +105,15 @@ def _unescape(value: str) -> str:
 
 class FakeCrm:
     """In-memory Zoho records API: records, search, create (DUPLICATE_DATA on the key), PUT, upsert, Notes,
-    timelines, Contacts and the OAuth refresh. `fail[(method, module)]` serves queued answers first."""
+    files, activities (`What_Id`), deletes, timelines, Contacts and the OAuth refresh. `fail[(method, module)]` serves queued answers first."""
 
     def __init__(self):
         self.records: dict[str, dict[str, dict]] = defaultdict(dict)
         self.timelines: dict[tuple[str, str], list[dict]] = {}
         self.notes: dict[tuple[str, str], list[dict]] = defaultdict(list)
+        self.files: dict[tuple[str, str], list[dict]] = defaultdict(list)     # {id, File_Name, Size, content}
+        self.lists: dict[tuple[str, str, str], list[dict]] = defaultdict(list)     # checklists, messages
+        self.deleted: list[tuple[str, str]] = []
         self.fail: dict[tuple[str, str], list] = defaultdict(list)
         self._ids = itertools.count(7100000000000000001)
 
@@ -119,6 +124,11 @@ class FakeCrm:
         record = {**fields, 'id': str(fields.get('id') or self.next_id())}
         self.records[module][record['id']] = record
         return record
+
+    def add_file(self, module: str, record_id: str, name: str, content: bytes = b'', **fields) -> dict:
+        file = {'id': self.next_id(), 'File_Name': name, 'Size': str(len(content)), 'content': content, **fields}
+        self.files[(module, record_id)].append(file)
+        return file
 
     def load_timeline(self, module: str, record_id: str) -> list[dict]:
         events = timeline_fixture(module, record_id)
@@ -143,6 +153,13 @@ class FakeCrm:
                 raise answer
             return answer
         route = (call.method, len(parts))
+        if len(parts) > 2 and parts[2] in ('Attachments', 'Emails', 'CheckLists', 'messages__s', *ACTIVITY_LISTS):
+            return self._related(call, parts)
+        if route == ('DELETE', 2):
+            self.deleted.append((parts[0], parts[1]))
+            found = self.records[parts[0]].pop(parts[1], None)
+            return self._success(parts[1]) if found else FakeResponse(400, {'data': [
+                {'code': 'INVALID_DATA', 'status': 'error', 'details': {'api_name': 'id'}}]})
         if parts[0] == 'Notes' and call.method == 'POST':
             return self._add_note(call.json)
         if route == ('GET', 3) and parts[2] == '__timeline':
@@ -165,6 +182,29 @@ class FakeCrm:
         if call.method == 'POST' and parts[2:] == ['actions', 'add_tags']:
             return FakeResponse(200, {'data': [{'code': 'SUCCESS', 'details': {'id': parts[1]}, 'status': 'success'}]})
         raise NetworkBlocked(f'FakeCrm has no route for {call.method} {call.url}')
+
+    def _related(self, call: HttpCall, parts: list[str]) -> FakeResponse:
+        owner, name = (parts[0], parts[1]), parts[2]
+        if name in ACTIVITY_LISTS:
+            module, closed = ACTIVITY_LISTS[name]
+            rows = [r for r in self.records[module].values() if (r.get('What_Id') or {}).get('id') == parts[1]
+                    and r.get('$se_module') == parts[0] and bool(r.get('closed')) == closed]
+        elif name == 'Emails':
+            rows = []
+        elif name in ('CheckLists', 'messages__s'):
+            if name == 'messages__s' and parts[0] in ('Translation_Services', 'I_9_Verification', 'Deals'):
+                return FakeResponse(400, {'code': 'INVALID_DATA', 'status': 'error', 'details': {}})   # as live
+            rows = self.lists[(*owner, name)]
+        elif call.method == 'POST':
+            file = call.files.get('file')
+            url = call.files.get('attachmentUrl')
+            added = self.add_file(*owner, *file) if file else self.add_file(*owner, url[1], **{'$link_url': url[1]})
+            return self._success(added['id'])
+        elif len(parts) == 4:
+            return FakeResponse(200, content=next(f for f in self.files[owner] if f['id'] == parts[3])['content'])
+        else:
+            rows = [{k: v for k, v in file.items() if k != 'content'} for file in self.files[owner]]
+        return FakeResponse(200, {'data': copy.deepcopy(rows)}) if rows else FakeResponse(204)
 
     @staticmethod
     def _success(record_id: str, status: int = 200, **extra) -> FakeResponse:

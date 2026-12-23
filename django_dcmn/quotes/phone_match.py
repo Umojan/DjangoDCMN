@@ -47,13 +47,14 @@ SERVICE_TARGET_MODULES = {
     'apostille': 'Apostille_Services',
     'embassy': 'Embassy_Legalization',
     'translation': 'Translation_Services',
-    'fbi': 'Deals',
+    'fbi': 'Apostille_Services',     # an FBI request is worked as an apostille lead (quotes.plan)
     'fingerprinting': 'FINGERPRINT_SERVICES',
     'mobile-notary': 'Notary_Services',
     'office-notary': 'Notary_Services',
     'ron': 'Notary_Services',
     'i9': 'I_9_Verification',
 }
+LEAD_SERVICE = {'fbi': 'apostille'}      # the service whose lead takes the line, when it is not its own
 
 
 def last10(phone: str | None) -> str:
@@ -168,7 +169,7 @@ def _note_once(module: str, record_id: str, title: str, content: str) -> str:
 def _is_candidate(quote: QuoteSubmission, match: QuotePhoneMatch) -> bool:
     """The phone record is in the target module of a requested line not yet created, still at Phone Call Received."""
     module = match.phone_record_module
-    services = {line.service_key for line in quote.lines.all()
+    services = {LEAD_SERVICE.get(line.service_key, line.service_key) for line in quote.lines.all()
                 if SERVICE_TARGET_MODULES.get(line.service_key) == module}
     if not services or module not in PHONE_LEAD_MODULES:
         return False
@@ -185,9 +186,9 @@ def candidate_lines(quote: QuoteSubmission) -> list[tuple[str, QuotePhoneMatch]]
     lines = list(quote.lines.order_by('position'))
     found = []
     for match in quote.phone_matches.filter(action='candidate').order_by('created_at'):
-        for line in lines:
-            if SERVICE_TARGET_MODULES.get(line.service_key) == match.phone_record_module:
-                found.append((line.service_key, match))
+        services = [LEAD_SERVICE.get(line.service_key, line.service_key) for line in lines
+                    if SERVICE_TARGET_MODULES.get(line.service_key) == match.phone_record_module]
+        found += [(service, match) for service in dict.fromkeys(services)]
     return found
 
 

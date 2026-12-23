@@ -44,7 +44,7 @@ CALLER = 'admin'
 # Link states the command leaves alone, and why; each keeps its Zoho module taken (`module_holders`).
 LEFT_ALONE = {
     'created': 'already created', 'adopted': 'already linked', 'needs_decision': 'needs a decision',
-    'target_deleted': 'record deleted in Zoho', 'dismissed': 'dismissed',
+    'target_deleted': 'record deleted in Zoho', 'dismissed': 'dismissed', 'moved': 'moved to another pipeline',
 }
 SKIP_CLIENT_RECORD = ('client has {module} record {ids}, open or made since the quote: check it, then use the '
                       'Create button')
@@ -79,12 +79,12 @@ def zoho_source(quote: QuoteSubmission) -> SourceRef:
     return src
 
 
-def client_records(quote: QuoteSubmission, src: SourceRef, service: str) -> list[str]:
-    """Ids of this client's records in the service's module that may already answer the request: created on or
+def client_records(quote: QuoteSubmission, src: SourceRef, service: str, module_of: str = '') -> list[str]:
+    """Ids of this client's records in the service's module (or `module_of` another service) that may already answer the request: created on or
     after the quote in any stage (a missing created time counts), or open at any age. A closed record from before
     the quote is an earlier order. A record keyed to this quote's own link is left to the engine, which adopts it;
     so is an FBI apostille deal in Deals (not an FBI check)."""
-    spec = REGISTRY[service]
+    spec = REGISTRY[module_of or service]
     found = adoption._search_client(spec, sources.facts_for(src, service), Budget())   # one search GET
     link = current_links(src.key).get(service)
     own_key = link.external_key if link else external_key(src.key, service, 1)
@@ -106,11 +106,13 @@ def checked_plan(quote: QuoteSubmission, src: SourceRef, create: list[str], skip
     kept: list[str] = []
     skipped = list(skipped)
     for service in create:
-        ids = client_records(quote, src, service)
+        ids, module = client_records(quote, src, service), REGISTRY[service].module
+        if not ids and service == 'apostille' and 'fbi' in src.requested:    # an FBI check, maybe already in Deals
+            ids, module = client_records(quote, src, service, 'fbi'), REGISTRY['fbi'].module
         if ids:
             shown = '/'.join(ids[:MAX_IDS_SHOWN]) + (f' (+{len(ids) - MAX_IDS_SHOWN})' if len(ids) > MAX_IDS_SHOWN
                                                      else '')
-            skipped.append((service, SKIP_CLIENT_RECORD.format(module=REGISTRY[service].module, ids=shown)))
+            skipped.append((service, SKIP_CLIENT_RECORD.format(module=module, ids=shown)))
         else:
             kept.append(service)
     return kept, skipped

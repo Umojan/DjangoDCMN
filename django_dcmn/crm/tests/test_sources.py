@@ -107,7 +107,8 @@ class ResolveTests(EngineTestCase):
         """A rel key's module code picks the stage column: Leads shares the GAQL one, Deals has its own."""
         expected = {GAQL_MODULE: 'gaql', 'Leads': 'gaql', 'Deals': 'deal', 'Apostille_Services': 'service',
                     'Embassy_Legalization': 'service', 'Triple_Seal_Apostilles': 'service',
-                    'FINGERPRINT_SERVICES': 'service', 'Notary_Services': 'service'}
+                    'FINGERPRINT_SERVICES': 'service', 'Notary_Services': 'service',
+                    'Translation_Services': 'service', 'I_9_Verification': 'service'}
         self.assertEqual(set(expected), set(SOURCE_FIELD_MAPS))
         for module, kind in expected.items():
             with self.subTest(module=module):

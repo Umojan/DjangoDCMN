@@ -8,9 +8,10 @@ an HTTP call: a missing contact is found or created at create time (`crm.engine`
 from dataclasses import dataclass
 
 from quotes import contract as c
-from quotes import geo, render
+from quotes import geo, plan, render
 from quotes.models import GAQL_MODULE, QuoteLine, QuoteSubmission
 
+from .leads import quote_plan
 from .registry import TABS
 from .zoho import record_url
 
@@ -30,6 +31,7 @@ SOURCE_FIELD_MAPS: dict[str, dict[str, str]] = {
         'client_name': 'Client_Name', 'email': 'Client_Email', 'phone': 'Phone_Number', 'address': 'Address',
         'comments': 'Client_Comments', 'contact_lookup': 'Client_Contact', 'attribution': 'Attribution_Record',
         'doc': 'Document_Type', 'country': 'Country_of_Use', **_LANGS,
+        'other_email': 'Email',     # the one phone calls and web orders fill (orders/)
     },
     'Embassy_Legalization': {
         'client_name': 'Client_Name', 'email': 'Email', 'phone': 'Phone', 'address': 'Address',
@@ -54,6 +56,15 @@ SOURCE_FIELD_MAPS: dict[str, dict[str, str]] = {
         'client_name': 'Client_Name', 'email': 'Client_Email', 'phone': 'Client_Phone_Number',
         'address': 'Client_Address_Location', 'comments': 'Client_Comments', 'contact_lookup': 'Client_Name',
         'attribution': 'Attribution_Record', 'doc': 'Document_Type',
+    },
+    'Translation_Services': {   # Client_Name is the Contacts lookup; Languages is one text, not two fields
+        'client_name': 'Client_Name1', 'email': 'Email', 'phone': 'Phone', 'address': 'Client_Address',
+        'comments': 'Client_Comments', 'contact_lookup': 'Client_Name', 'attribution': 'Attribution_Record',
+    },
+    'I_9_Verification': {
+        'client_name': 'Client_Name', 'email': 'Client_Email', 'phone': 'Client_Phone', 'address': 'Address',
+        'comments': 'Client_Comments', 'contact_lookup': 'Client_Contact', 'attribution': 'Attribution_Record',
+        'doc': 'Document_Type',
     },
     'Leads': {                  # no Contact or Attribution lookup on Leads
         'client_name': 'Full_Name', 'email': 'Email', 'phone': 'Phone', 'address': 'Street',
@@ -95,8 +106,11 @@ def source_url(module: str, record_id: str | None) -> str | None:
 
 # --- v5 quote ---------------------------------------------------------------------------------------
 
-def from_quote(quote: QuoteSubmission, line: QuoteLine | None) -> Facts:
+def from_quote(quote: QuoteSubmission, line: QuoteLine | None, *, lead: str | None = None) -> Facts:
+    """Facts of one lead of the quote. `lead` is the service the record is made for, when it is not the line's own
+    (an FBI line worked as an apostille); the services that go along with it are listed in `typed['carried']`."""
     lines = list(quote.lines.order_by('position'))
+    lead = lead or (line.service_key if line else None)
     gaql_url = quote.zoho_url or None
     client = {
         'name': quote.full_name, 'email': quote.email or None, 'phone_e164': quote.phone_e164 or None,
@@ -115,8 +129,8 @@ def from_quote(quote: QuoteSubmission, line: QuoteLine | None) -> Facts:
     }
     contact = render.contact_line(quote).removeprefix('Contact: ')
     channel, _, when = contact.partition(' · When: ')
-    typed = {**_typed_from_line(line, lines), 'channel_label': channel, 'when_label': when,
-             'message': quote.message or ''}
+    typed = {**_typed_from_line(line, lines), **_typed_from_lead(quote, line, lead, lines),
+             'channel_label': channel, 'when_label': when, 'message': quote.message or ''}
     return Facts(client=client, attribution_id=quote.zoho_attribution_id or None, source=source, quote=quote_facts,
                  line=_line_facts(line) if line else None, typed=typed)
 
@@ -175,6 +189,28 @@ def _typed_from_line(line: QuoteLine | None, lines: list[QuoteLine]) -> dict:
     return typed
 
 
+def _typed_from_lead(quote: QuoteSubmission, line: QuoteLine | None, lead: str | None,
+                     lines: list[QuoteLine]) -> dict:
+    """What the lead plan adds to the line's own facts: the FBI report as the document, the services that go along
+    with this lead (one text each) and the languages of a translation among them."""
+    typed: dict = {}
+    if line is not None and lead == plan.APOSTILLE and line.service_key == plan.FBI:
+        typed.update(doc_kind='fbi_report', doc_label=c.APOSTILLE_DOC_LABELS['fbi_report'])
+        if (line.answers or {}).get('people'):
+            typed['count'] = line.answers['people']
+    along = quote_plan(quote).carried
+    carried = [l for l in lines if lead and along.get(l.service_key) == lead]
+    if lead == plan.APOSTILLE and any(l.service_key == plan.FBI for l in carried):
+        typed['lead_label'] = 'Apostille (FBI)'
+    typed['carried'] = [render.line_summary(l) for l in carried if line is None or l.pk != line.pk]
+    if any(l.service_key == 'translation' for l in carried) and lead in c.ADDON_PARENTS:
+        answers = next(l for l in carried if l.service_key == 'translation').answers or {}
+        typed['translation_addon'] = True
+        typed.update({name: c.language_name(answers[key]) for name, key in (('lang_from', 'from'), ('lang_to', 'to'))
+                      if answers.get(key)})
+    return typed
+
+
 # --- Zoho records ------------------------------------------------------------------------------------
 
 def _lookup_id(value) -> str | None:
@@ -190,7 +226,7 @@ def _client_from_record(field_map: dict[str, str], record: dict) -> dict:
 
     phone = text('phone')
     return {
-        'name': text('client_name'), 'email': text('email'), 'phone_e164': None, 'phone_raw': phone,
+        'name': text('client_name'), 'email': text('email') or text('other_email'), 'phone_e164': None, 'phone_raw': phone,
         'contact_id': _lookup_id(record.get(field_map.get('contact_lookup', ''))), 'address': text('address'),
     }
 

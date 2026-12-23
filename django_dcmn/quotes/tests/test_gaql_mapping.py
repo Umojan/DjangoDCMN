@@ -208,7 +208,8 @@ class PayloadTests(PipelineTestCase):
 # --- QUOTE_SERVICE_BUCKETS: a one-service quote in its service's column ---------------------------------
 
 def lines_of(*services: str) -> list:
-    return [SimpleNamespace(service_key=service) for service in services]
+    return [SimpleNamespace(service_key=service, position=position, is_primary=position == 1, implied_services=[])
+            for position, service in enumerate(services, start=1)]
 
 
 def ok_quote(spam_status: str = 'clean'):
@@ -234,6 +235,12 @@ class ServiceBucketTests(PipelineTestCase):
             ('apostille', 'translation'): 'Apostille Service',
             ('translation', 'office-notary'): 'Notary Service',
             ('embassy', 'translation'): 'Embassy Legalization Services',
+            # one lead takes the whole quote: an apostille (an FBI check is one), or embassy legalization above all
+            ('fbi',): 'Apostille Service',
+            ('apostille', 'translation', 'fbi'): 'Apostille Service',
+            ('fingerprinting', 'apostille'): 'Apostille Service',
+            ('mobile-notary', 'fbi', 'other'): 'Apostille Service',
+            ('apostille', 'embassy'): 'Embassy Legalization Services',
         }
         for services, expected in cases.items():
             with self.subTest(services=services):
@@ -242,8 +249,8 @@ class ServiceBucketTests(PipelineTestCase):
     @override_settings(QUOTE_SERVICE_BUCKETS=True)
     def test_packages_and_columnless_services_stay_in_web_quote_request(self):
         for services in [('mobile-notary', 'office-notary'), ('ron', 'office-notary', 'translation'),
-                         ('apostille', 'embassy'), ('apostille', 'fbi'), ('apostille', 'translation', 'fbi'),
-                         ('mobile-notary', 'other'), ('fbi',), ('retrieval',), ('other',), ()]:
+                         ('fingerprinting', 'mobile-notary'), ('mobile-notary', 'other'), ('retrieval',),
+                         ('other',), ()]:
             with self.subTest(services=services):
                 self.assertEqual(gaql.bucket(ok_quote(), lines_of(*services)), 'Web Quote Request')
 
@@ -257,8 +264,8 @@ class ServiceBucketTests(PipelineTestCase):
             'v5_success': 'Apostille Service',           # apostille + translation add-on
             'svc_apostille': 'Apostille Service',
             'svc_mobile-notary': 'Notary Service',
-            'svc_fbi': 'Web Quote Request',
-            'max_11_services': 'Web Quote Request',
+            'svc_fbi': 'Apostille Service',
+            'max_11_services': 'Embassy Legalization Services',
         }
         bodies = accepted_bodies()
         for name, bucket in expected.items():

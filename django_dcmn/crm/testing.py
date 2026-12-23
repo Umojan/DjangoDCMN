@@ -35,12 +35,13 @@ class NetworkBlocked(Exception):
 class FakeResponse:
     """The subset of requests.Response the code under test reads (cf. orders/test_zoho_reliability.py)."""
 
-    def __init__(self, status_code: int = 200, data: Any = None, headers: dict | None = None):
+    def __init__(self, status_code: int = 200, data: Any = None, headers: dict | None = None,
+                 content: bytes | None = None):
         self.status_code = status_code
         self._data = data
         self.headers = headers or {}
         self.text = '' if data is None else str(data)
-        self.content = self.text.encode('utf-8')
+        self.content = self.text.encode('utf-8') if content is None else content
         self.ok = status_code < 400
 
     def json(self):
@@ -61,6 +62,7 @@ class HttpCall:
     json: Any
     timeout: Any
     headers: dict | None
+    files: Any = None
 
 
 class HttpSpy:
@@ -78,7 +80,7 @@ class HttpSpy:
     def __call__(self, method: str, url: str, **kwargs) -> FakeResponse:
         call = HttpCall(
             method=str(method).upper(), url=url, params=kwargs.get('params'), json=kwargs.get('json'),
-            timeout=kwargs.get('timeout'), headers=kwargs.get('headers'),
+            timeout=kwargs.get('timeout'), headers=kwargs.get('headers'), files=kwargs.get('files'),
         )
         self.calls.append(call)
         if self._queue:

@@ -118,6 +118,28 @@ def enqueue_zoho_sync(order_id, order_type, tracking_id=None):
     return job
 
 
+def _absorb_apostille_call(order, deal_id, *, taken_only=False):
+    """A paid FBI order whose client called first: the call's apostille lead goes into the new deal, so the client
+    is not worked twice (crm.moves.absorb_phone_lead). Queued after the commit: when the queue is down, the order's
+    sync runs again and `taken_only` repeats this step for the call it took."""
+    from .services.phone_lead_matcher import find_apostille_call_of_fbi_order
+
+    try:
+        phone_lead = find_apostille_call_of_fbi_order(order, taken_only)
+        if phone_lead is not None:
+            from crm.tasks.moves import absorb_phone_lead
+
+            # This order takes the call, so a later order of the client gets a deal of its own.
+            phone_lead.matched_with_form = True
+            phone_lead.matched_order_type = 'fbi'
+            phone_lead.matched_order_id = order.id
+            phone_lead.save(update_fields=['matched_with_form', 'matched_order_type', 'matched_order_id'])
+
+            transaction.on_commit(lambda: absorb_phone_lead.delay(phone_lead.id, order.id, str(deal_id)))
+    except Exception:
+        logger.exception('[Celery] Apostille call of FBI order #%s not checked', order.id)
+
+
 @shared_task
 def test_celery_task():
     print("Celery is working!")
@@ -140,6 +162,8 @@ def sync_order_to_zoho_task(self, order_id, order_type, tracking_id=None):
     if not entry:
         logger.error('[Celery] Unknown order_type: %s', order_type)
         return
+
+    from .services.whatconverts import is_in_order_pipeline
 
     model_class, sync_func = entry
     try:
@@ -183,6 +207,8 @@ def sync_order_to_zoho_task(self, order_id, order_type, tracking_id=None):
                         'updated_at',
                     ]
                 )
+                if canonical == 'fbi' and job.zoho_module == 'Deals' and job.zoho_record_id:
+                    _absorb_apostille_call(order, job.zoho_record_id, taken_only=True)
                 logger.info(
                     '[Celery] Order %s #%s already synced, skipping',
                     canonical,
@@ -213,6 +239,8 @@ def sync_order_to_zoho_task(self, order_id, order_type, tracking_id=None):
                     matched_order_type__in=matched_order_type_aliases(canonical),
                     matched_order_id=order.id,
                 ).first()
+                if matched_phone_lead and not is_in_order_pipeline(matched_phone_lead, canonical):
+                    matched_phone_lead = None   # the order gets a record of its own, below
 
             if canonical == 'phone':
                 result = sync_func(order)
@@ -311,6 +339,8 @@ def sync_order_to_zoho_task(self, order_id, order_type, tracking_id=None):
                 ]
             )
             logger.info('[Celery] Synced %s #%s to Zoho', canonical, order_id)
+            if canonical == 'fbi' and job.zoho_module == 'Deals' and job.zoho_record_id:
+                _absorb_apostille_call(order, job.zoho_record_id)
     except model_class.DoesNotExist:
         ZohoSyncJob.objects.filter(
             order_type=canonical,

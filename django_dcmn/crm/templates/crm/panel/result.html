@@ -3,7 +3,28 @@
 {% block content %}
 <div class="msg{% if not body.ok %} error{% endif %}" id="message">{{ body.message }}</div>
 
-{% if results %}
+{% if move %}
+<form method="post" action="{{ urls.act }}" class="card">
+    {% csrf_token %}
+    {% if urls.ref %}<input type="hidden" name="panel_ref" value="{{ urls.ref }}">{% endif %}
+    <input type="hidden" name="initials" value="{{ initials }}">
+    <input type="hidden" name="move_lead" value="{{ move.lead }}">
+    <input type="hidden" name="move_to" value="{{ move.to }}">
+    <input type="hidden" name="comment" value="{{ move.comment }}">
+    {% if move.owner_id %}<input type="hidden" name="owner_id" value="{{ move.owner_id }}">{% endif %}
+    <h2>{{ results.0.label }}</h2>
+    <ul class="cands">
+        {% for candidate in results.0.candidates %}
+        <li>
+            <span class="grow">{{ candidate.name|default:"(no name)" }} · {{ candidate.stage|default:"no stage" }}{% if candidate.created %} · {{ candidate.created|slice:":10" }}{% endif %}</span>
+            {% if candidate.url %}<a href="{{ candidate.url }}" target="_blank" rel="noopener">Open</a>{% endif %}
+            <button type="submit" name="op" value="move_into:{{ move.to }}:{{ candidate.id }}" class="primary">Move into this card</button>
+        </li>
+        {% endfor %}
+    </ul>
+    <div class="row"><span class="grow"></span><button type="submit" name="op" value="move_new">Make a new card there</button></div>
+</form>
+{% elif results %}
 <div class="card">
     <h2>{% if body.mode == "preview" or results.0.status == "preview" %}Preview{% else %}Results{% endif %}</h2>
     <div id="results">

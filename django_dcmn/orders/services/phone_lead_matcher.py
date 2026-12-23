@@ -54,7 +54,9 @@ def find_phone_lead_for_order(phone: str, service_type: str) -> Optional['PhoneC
 
     # Filter by service if provided
     if service_type:
-        query &= Q(detected_service=service_type)
+        from .whatconverts import calls_of_service
+
+        query &= calls_of_service(service_type)
 
     # Get most recent matching lead
     phone_lead = PhoneCallLead.objects.filter(query).order_by('-created_at').first()
@@ -64,6 +66,34 @@ def find_phone_lead_for_order(phone: str, service_type: str) -> Optional['PhoneC
         return phone_lead
 
     logger.info(f"❌ No matching phone lead found")
+    return None
+
+
+def _last_digits(phone: str | None) -> str:
+    digits = ''.join(c for c in phone or '' if c.isdigit())
+    return digits[-10:] if len(digits) >= 10 else ''
+
+
+def find_apostille_call_of_fbi_order(order, taken_only: bool = False) -> Optional['PhoneCallLead']:
+    """The FBI call of this paid FBI order's client that is still an apostille lead: matched to this order when the
+    form was sent, made between the form and its payment, or matched to an earlier FBI form the client never paid.
+    `taken_only`: only a call this order has already taken."""
+    from ..models import FbiApostilleOrder, PhoneCallLead
+
+    calls = PhoneCallLead.objects.filter(detected_service='fbi', zoho_module='Apostille_Services').order_by('-created_at')
+    taken = calls.filter(matched_with_form=True, matched_order_type='fbi', matched_order_id=order.id).first()
+    if taken is not None or taken_only:
+        return taken
+    phone = _last_digits(order.phone)
+    if not phone:
+        return None
+    for call in calls.filter(created_at__gte=order.created_at - timedelta(days=14)):
+        if _last_digits(call.contact_phone) != phone:       # clients type it with brackets, spaces and dashes
+            continue
+        if not call.matched_with_form or (call.matched_order_type == 'fbi' and (
+                call.matched_order_id == order.id
+                or not FbiApostilleOrder.objects.filter(pk=call.matched_order_id, is_paid=True).exists())):
+            return call
     return None
 
 
@@ -104,7 +134,10 @@ def update_phone_lead_with_form_data(
 
             locked_lead.contact_name = order_data.get('name', '')
             locked_lead.contact_email = order_data.get('email', '')
-            locked_lead.contact_phone = order_data.get('phone', '')
+            # The same number (that is how the call was found), but as typed: the call's own format is the one the
+            # client's next call is compared with.
+            if _last_digits(locked_lead.contact_phone) != _last_digits(order_data.get('phone')):
+                locked_lead.contact_phone = order_data.get('phone', '')
             locked_lead.city = order_data.get('city', '') or locked_lead.city
             locked_lead.state = order_data.get('state', '') or locked_lead.state
             locked_lead.country = (
@@ -205,6 +238,7 @@ def _get_stage_field(zoho_module: str) -> str:
         'Triple_Seal_Apostilles': 'Stage',
         'I_9_Verification': 'Stage',
         'Notary_Services': 'Notary_Stages',
+        'FINGERPRINT_SERVICES': 'Fingerprint_Stage',
         'Get_A_Quote_Leads': 'GET_A_QUOTE_LEADS',
     }
     return stage_field_map.get(zoho_module, 'Stage')
@@ -274,7 +308,7 @@ def update_zoho_lead_with_order_data(
             update_payload['Name1'] = name
         elif zoho_module == 'Translation_Services':
             update_payload['Client_Name1'] = name
-        else:
+        elif zoho_module not in ('FINGERPRINT_SERVICES', 'Notary_Services'):    # a Contacts lookup there
             update_payload['Client_Name'] = name
 
         email = order_data.get('email', '')
@@ -367,12 +401,17 @@ def process_order_with_phone_lead_check(
     # If manager already moved it further — don't roll back
     if phone_lead.zoho_lead_id and phone_lead.zoho_module:
         from ..zoho_sync import get_record_by_id
+        from .whatconverts import is_in_order_pipeline
 
         stage_field = _get_stage_field(phone_lead.zoho_module)
         record = get_record_by_id(phone_lead.zoho_module, phone_lead.zoho_lead_id, [stage_field])
         current_stage = record.get(stage_field) if record else None
 
-        if current_stage == 'Phone Call Received':
+        if not is_in_order_pipeline(phone_lead, order_type):
+            # An FBI order gets its own record in Deals once it is paid; until then the call is still a lead.
+            if update_zoho_lead_with_order_data(phone_lead, order_data, new_stage=None):
+                logger.info(f"⏭️ Phone lead is in {phone_lead.zoho_module}, stage untouched, contact data updated")
+        elif current_stage == 'Phone Call Received':
             target_stage = _get_form_stage(phone_lead.zoho_module)
             zoho_updated = update_zoho_lead_with_order_data(phone_lead, order_data, new_stage=target_stage)
             if zoho_updated:

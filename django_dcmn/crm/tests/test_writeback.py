@@ -12,6 +12,7 @@ from crm.schema_spec import GAQL, QUOTE_LINES
 from crm.tasks import writeback_source
 from crm.tests.support import GAQL_ID, EngineTestCase, make_link, saved_quote
 from crm.writeback import LOCK_KEY, LOCK_TTL_S, WritebackBusy, service_progress, write_back
+from quotes import plan
 from quotes.models import GAQL_MODULE
 from quotes.render import lines_text
 
@@ -65,12 +66,18 @@ class WritebackTests(EngineTestCase):
     def test_service_progress_rules(self):
         lines = list(self.quote.lines.order_by('position'))
         link = ServiceLink(service_key='apostille', state='created')
+
+        def progress(rows, **links):
+            return service_progress(plan.carriers(rows, links), rows)
+
+        self.assertEqual(progress(lines), ('Not started', 2))
+        self.assertEqual(progress(lines, apostille=link), ('All created', 0))   # the translation goes with it
+        waiting = ServiceLink(service_key='translation', state='needs_decision')
+        self.assertEqual(progress(lines, apostille=link, translation=waiting), ('Partially created', 1))
         dismissed = ServiceLink(service_key='translation', state='dismissed')
-        self.assertEqual(service_progress([], lines), ('Not started', 2))
-        self.assertEqual(service_progress([link], lines), ('Partially created', 1))
-        self.assertEqual(service_progress([link, dismissed], lines), ('All created', 0))
+        self.assertEqual(progress(lines, apostille=link, translation=dismissed), ('All created', 0))
         other = saved_quote('svc_other')
-        self.assertEqual(service_progress([], list(other.lines.all())), ('Nothing to create', 0))
+        self.assertEqual(progress(list(other.lines.all())), ('Nothing to create', 0))
 
     def test_never_writes_quote_status(self):
         self.created('apostille')
@@ -120,7 +127,7 @@ class WritebackTests(EngineTestCase):
         rows = self.gaql_puts()[-1]['Quote_Lines']
         self.assertEqual([(r['Service_Key'], r['Line_Status'], r['Line_Ref']) for r in rows], [
             ('apostille', 'Created', f'{self.quote.reference}/1'),
-            ('translation', 'Requested', f'{self.quote.reference}/2')])
+            ('translation', 'Created', f'{self.quote.reference}/2')])     # in the apostille lead
         self.assertTrue(all('id' not in row for row in rows))   # the first write: Zoho assigns the row ids
         self.assertTrue(rows[0]['Service_Record'].endswith(ServiceLink.objects.get(service_key='apostille')
                                                             .target_record_id))

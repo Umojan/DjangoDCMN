@@ -3,15 +3,16 @@
 `quote.intake_mode` (the QUOTE_AUTO_INTAKE snapshot taken at save) decides what is created without a click:
 
 - `none`: nothing (managers use the Create buttons of the GAQL card).
-- `primary`: the primary line's record only.
-- `all`: every requested service, primary first, then by position (`plan_services`): no-target lines
-  (retrieval, other) and services the registry does not take at intake are skipped, and so is a service whose
-  Zoho module another service already holds (mobile + office notary → one Notary_Services record; the rest
-  stays on its Create button). A quote whose primary is retrieval/other still gets its other services.
-  A service a manager dismissed is never sent again, so the admin "Re-run intake" keeps the dismissal.
+- `primary`: one lead only: the plan's one lead, else the primary line's.
+- `all`: every lead of the plan (`quotes.plan`, the sales team's rules): one Embassy lead when embassy
+  legalization is asked for, else one Apostille lead when an apostille or an FBI check is, whatever else was asked;
+  otherwise one lead per service, primary first, then by position. No-target lines (retrieval, other) and services
+  the registry does not take at intake are skipped, and so is a service whose Zoho module another service already
+  holds (mobile + office notary → one Notary_Services record; the rest stays on its Create button). A service a
+  manager dismissed or whose lead was moved is never sent again, so the admin "Re-run intake" keeps the decision.
 
-Under `primary` and `all` a suspect quote (spam_status != clean) gets one GAQL Note and nothing else. The implied
-services (fbi/ron with apostille=yes) are only suggested, in every mode (`suggest_implied`).
+Under `primary` and `all` a suspect quote (spam_status != clean) gets one GAQL Note and nothing else. A service the
+answers imply that is not a lead of the plan is only suggested, in every mode (`suggest_implied`).
 
 `quote_create_pending` (management command) applies the `all` rules to earlier quotes, as caller `admin`.
 
@@ -32,14 +33,14 @@ import logging
 from collections.abc import Iterable, Mapping
 
 from quotes import contract as c
-from quotes import render
+from quotes import plan, render
 from quotes.models import GAQL_MODULE, QuoteSubmission
 
 from . import flags, rules, sources, zoho
 from .engine import handle
+from .leads import current_links, quote_plan
 from .models import ServiceLink, ServiceSignal
 from .registry import REGISTRY
-from .writeback import current_links
 
 logger = logging.getLogger(__name__)
 
@@ -49,12 +50,13 @@ IMPLIED_KIND = 'apostille_implied'
 AUTO_MODES = ('primary', 'all')
 DONE_LINK_STATES = ('created', 'adopted')
 # Link states `all` intake never sends again (and why): the manager's decision stands.
-INTAKE_LEFT_ALONE = {'dismissed': 'dismissed'}
+INTAKE_LEFT_ALONE = {'dismissed': 'dismissed', plan.MOVED: 'moved to another pipeline'}
 
 # Why `select_services` leaves a requested service for its Create button.
 SKIP_NO_TARGET = 'no pipeline'
 SKIP_NOT_INTAKE = 'not created automatically'
 SKIP_SAME_MODULE = 'same Zoho module as {service}'
+SKIP_CARRIED = 'goes with the {service} lead'
 
 
 def note_title(quote: QuoteSubmission, event: str) -> str:
@@ -76,11 +78,12 @@ def start_intake(quote_id: int) -> list[int]:
         if not services:
             return []
     else:
-        primary = quote.lines.filter(is_primary=True).first() or quote.lines.order_by('position').first()
-        spec = REGISTRY.get(primary.service_key) if primary else None
+        requested, leads = ordered_services(quote), quote_plan(quote)
+        service = leads.single or next((key for key in requested[:1] if key in leads.leads), '')
+        spec = REGISTRY.get(service)
         if spec is None or not spec.intake:
             return []
-        services = [primary.service_key]
+        services = [service]
     result = handle(sources.for_quote(quote), services, mode='create', trigger='intake',
                     caller='system', actor=SYSTEM_ACTOR, client_request_id=f'qr:{quote.pk}:intake')
     return [r['link_id'] for r in result.body.get('results') or [] if r.get('link_id')]
@@ -88,10 +91,7 @@ def start_intake(quote_id: int) -> list[int]:
 
 def ordered_services(quote: QuoteSubmission) -> list[str]:
     """The quote's requested services: the primary line first, then by position."""
-    lines = list(quote.lines.order_by('position'))
-    primary = next((line for line in lines if line.is_primary), None)
-    ordered = ([primary] if primary else []) + [line for line in lines if line is not primary]
-    return [line.service_key for line in ordered]
+    return [line.service_key for line in plan.ordered(quote.lines.all())]
 
 
 def select_services(keys: Iterable[str], *, taken: Mapping[str, str] | None = None
@@ -122,10 +122,11 @@ def select_services(keys: Iterable[str], *, taken: Mapping[str, str] | None = No
 
 def module_holders(links: Mapping[str, ServiceLink], keys: list[str]) -> dict[str, str]:
     """Zoho module → the service whose existing link holds it: a created/adopted link first, then any other
-    (pending, failed, needs_decision, dismissed, target_deleted …) in the quote's order. A suggestion holds
-    nothing. A dismissed or deleted link keeps its module, so no other service of it is created automatically."""
+    (pending, failed, needs_decision, dismissed, target_deleted …) in the quote's order. A suggestion and a moved
+    lead hold nothing. A dismissed or deleted link keeps its module, so no other service of it is created automatically."""
     order = {key: index for index, key in enumerate(keys)}
-    ranked = sorted((link for link in links.values() if link.state != 'suggested' and link.service_key in REGISTRY),
+    ranked = sorted((link for link in links.values()
+                     if link.state not in ('suggested', plan.MOVED) and link.service_key in REGISTRY),
                     key=lambda link: (link.state not in DONE_LINK_STATES, order.get(link.service_key, len(order)),
                                       link.service_key))
     holders: dict[str, str] = {}
@@ -137,15 +138,16 @@ def module_holders(links: Mapping[str, ServiceLink], keys: list[str]) -> dict[st
 def plan_services(quote: QuoteSubmission, left_alone: Mapping[str, str]
                   ) -> tuple[list[str], list[tuple[str, str]]]:
     """(services to send to the engine, [(service, why not)]) of a quote under the `all` rules, from its lines and
-    current links. A service whose latest link is in a `left_alone` state is not sent (the value says why); the
-    skipped list keeps the quote's order."""
+    current links. A service whose latest link is in a `left_alone` state is not sent (the value says why), nor is
+    one that goes along with another lead; the skipped list keeps the quote's order."""
     links = current_links(f'qr:{quote.pk}')
-    keys = list(dict.fromkeys(ordered_services(quote)))
-    left = [(key, left_alone[links[key].state]) for key in keys if key in links and links[key].state in left_alone]
-    held = {key for key, _ in left}
+    keys = list(dict.fromkeys([*ordered_services(quote), *quote_plan(quote, links).leads]))
+    held = {key: left_alone[links[key].state] for key in keys if key in links and links[key].state in left_alone}
+    held |= {key: SKIP_CARRIED.format(service=lead)
+             for key, (lead, _) in plan.carriers(quote.lines.all(), links).items() if lead != key and key not in held}
     send, skipped = select_services([key for key in keys if key not in held], taken=module_holders(links, keys))
     order = {key: index for index, key in enumerate(keys)}
-    return send, sorted(left + skipped, key=lambda item: order.get(item[0], len(order)))
+    return send, sorted([*held.items(), *skipped], key=lambda item: order[item[0]])
 
 
 def intake_services(quote: QuoteSubmission) -> list[str]:
@@ -169,16 +171,17 @@ def _spam_note(quote: QuoteSubmission) -> None:
 
 
 def suggest_implied(quote: QuoteSubmission) -> list[ServiceSignal]:
-    """§7.3 step 6: one `apostille_implied` signal per implied service, evaluated by the rules (suggest by default).
+    """§7.3 step 6: one `apostille_implied` signal per implied service that is neither asked for nor a lead of the
+    plan, evaluated by the rules (suggest by default).
 
     Runs for suspect quotes too (a suggestion creates no record). Signals wait while the engine is off.
     """
     signals = []
     lines = list(quote.lines.order_by('position'))
-    requested = {line.service_key for line in lines}
-    for line in lines:
+    taken = {line.service_key for line in lines}
+    for line in lines if quote_plan(quote).single is None else ():     # else the one lead takes the whole quote
         for service in line.implied_services or []:
-            if service not in REGISTRY or service in requested:
+            if service not in REGISTRY or service in taken:
                 continue
             signal, _ = ServiceSignal.objects.get_or_create(
                 dedupe_key=f'{IMPLIED_KIND}:qr:{quote.pk}:{service}',

@@ -9,20 +9,27 @@ from django.core.management import CommandError, call_command
 from django.test import override_settings
 from django.utils import timezone
 
+from crm import sources
+from crm.engine import handle
 from crm.intake import INTAKE_LEFT_ALONE, SKIP_NO_TARGET, intake_services, plan_services, select_services, \
     start_intake
 from crm.models import EngineRequest, ServiceLink
+from crm.registry import REGISTRY
 from crm.testing import FakeResponse
 from crm.tests.support import EngineTestCase, make_link, saved_quote
 from crm.zoho import KEY_FIELD
 from quotes import flags as quote_flags
 from quotes import pipeline
+from quotes.contract import SERVICE_DISPLAY
 from quotes.models import GAQL_MODULE, QuoteSubmission
 from quotes.tests.test_contract import load_fixture
 
 ELEVEN = {entry['service']: entry for entry in load_fixture('max_11_services')['body']['services']}
 MODULES = {'apostille': 'Apostille_Services', 'translation': 'Translation_Services', 'fbi': 'Deals',
-           'mobile-notary': 'Notary_Services', 'office-notary': 'Notary_Services'}
+           'mobile-notary': 'Notary_Services', 'office-notary': 'Notary_Services',
+           'fingerprinting': 'FINGERPRINT_SERVICES', 'embassy': 'Embassy_Legalization'}
+
+NOTARY = REGISTRY['mobile-notary']
 
 
 def with_services(*keys):
@@ -58,36 +65,135 @@ class AllIntakeTests(EngineTestCase):
         return sorted(call.url.rsplit('/', 1)[-1] for call in self.zoho_writes()
                       if call.method == 'POST' and call.url.rsplit('/', 1)[-1] in set(MODULES.values()))
 
-    def test_apostille_and_translation_two_records(self):
-        quote = quote_with('apostille', 'translation')
+    def test_two_services_two_records(self):
+        """No apostille in the quote: each service gets its lead in its own pipeline (Jules, 2026-12-22)."""
+        quote = quote_with('mobile-notary', 'translation')
         self.gaql_record(quote)
 
         ids = self.run_intake(quote)
 
         links = self.links(quote)
-        self.assertEqual(sorted(links), ['apostille', 'translation'])
-        self.assertEqual(ids, [links['apostille'].pk, links['translation'].pk])
+        self.assertEqual(sorted(links), ['mobile-notary', 'translation'])
+        self.assertEqual(ids, [links['mobile-notary'].pk, links['translation'].pk])
         for link in links.values():
             self.assertEqual((link.state, link.trigger, link.caller, link.reason), ('created', 'intake', 'system',
                                                                                     'intake'))
-        self.assertEqual(self.created_modules(), ['Apostille_Services', 'Translation_Services'])
+        self.assertEqual(self.created_modules(), ['Notary_Services', 'Translation_Services'])
         (request,) = EngineRequest.objects.all()   # one engine call for the whole quote
         self.assertEqual((request.client_request_id, request.services_requested),
-                         (f'qr:{quote.pk}:intake', ['apostille', 'translation']))
+                         (f'qr:{quote.pk}:intake', ['mobile-notary', 'translation']))
         gaql = self.crm.records[GAQL_MODULE][quote.zoho_record_id]
         self.assertEqual((gaql['Lines_Pending'], gaql['Service_Progress']), (0, 'All created'))
         self.assertEqual(len(gaql['Services_Created']), 2)
 
-    def test_apostille_fbi_translation_three_records(self):
-        quote = quote_with('apostille', 'fbi', 'translation')
+    def test_an_apostille_or_fbi_quote_is_one_apostille_lead(self):
+        for keys in (('apostille', 'translation'), ('translation', 'apostille'), ('fingerprinting', 'apostille'),
+                     ('mobile-notary', 'translation', 'apostille'), ('apostille', 'fbi', 'translation'),
+                     ('fbi',), ('fbi', 'fingerprinting')):
+            with self.subTest(services=keys):
+                quote = quote_with(*keys)
+                self.gaql_record(quote)
+                before = len(self.created_modules())
+
+                ids = self.run_intake(quote)
+
+                links = self.links(quote)
+                self.assertEqual({key: link.state for key, link in links.items()}, {'apostille': 'created'})
+                self.assertEqual(ids, [links['apostille'].pk])
+                self.assertEqual(self.created_modules()[before:], ['Apostille_Services'])
+                gaql = self.crm.records[GAQL_MODULE][quote.zoho_record_id]
+                self.assertEqual((gaql['Lines_Pending'], gaql['Service_Progress']), (0, 'All created'))
+                comments = self.creates('Apostille_Services')[-1].json['data'][0]['Client_Comments']
+                for key in set(keys) - {'apostille', 'fbi'}:
+                    self.assertIn(f'Also asked for: {SERVICE_DISPLAY[key]}', comments)
+                self.crm.records['Apostille_Services'].clear()      # the next quote is the same test client
+
+    def test_an_open_fbi_card_of_the_client_is_named_on_the_lead(self):
+        quote = quote_with('fbi')
         self.gaql_record(quote)
+        deal = self.crm.add('Deals', Deal_Name='FBI · by hand', Email_1=quote.email, Stage='In progress',
+                            Created_Time=timezone.now().isoformat())
+        self.run_intake(quote)
+        (create,) = self.creates('Apostille_Services')
+        self.assertIn(f'This client already has a card in {REGISTRY["fbi"].module_label}: ',
+                      create.json['data'][0]['Client_Comments'])
+        self.assertIn(deal['id'], create.json['data'][0]['Client_Comments'])
 
-        ids = self.run_intake(quote)
+    def test_services_sent_along_are_written_on_the_card_of_an_earlier_quote(self):
+        quote = quote_with('apostille', 'fingerprinting')
+        self.gaql_record(quote)
+        card = self.crm.add('Apostille_Services', Name='Apostille · earlier', Client_Email=quote.email,
+                            Status='In progress', Client_Comments='[Q-111111] old request',
+                            Created_Time=timezone.now().isoformat())
+        self.run_intake(quote)
+        with self.captureOnCommitCallbacks(execute=True):
+            handle(sources.for_quote(quote), ['apostille'], mode='create', trigger='panel', caller='panel',
+                   actor={'initials': 'JD'}, options={'link_existing': card['id']})
+        comments = self.crm.records['Apostille_Services'][card['id']]['Client_Comments']
+        self.assertTrue(comments.startswith('[Q-111111] old request'))
+        self.assertIn(f'[{quote.reference}] Also asked for: Fingerprinting', comments)
 
-        self.assertEqual(len(ids), 3)
-        self.assertEqual({key: link.state for key, link in self.links(quote).items()},
-                         {'apostille': 'created', 'fbi': 'created', 'translation': 'created'})
-        self.assertEqual(self.created_modules(), ['Apostille_Services', 'Deals', 'Translation_Services'])
+    def test_an_fbi_check_is_written_on_the_card_of_an_earlier_quote(self):
+        for earlier in ('[Q-111111] Apostille · birth certificate', '[Q-111111] ' + 'x' * 1960):
+            with self.subTest(length=len(earlier)):
+                quote = quote_with('fbi')
+                self.gaql_record(quote)
+                card = self.crm.add('Apostille_Services', Name='Apostille · earlier', Client_Email=quote.email,
+                                    Status='In progress', Client_Comments=earlier,
+                                    Created_Time=timezone.now().isoformat())
+                self.run_intake(quote)
+                with self.captureOnCommitCallbacks(execute=True):
+                    handle(sources.for_quote(quote), ['apostille'], mode='create', trigger='panel', caller='panel',
+                           actor={'initials': 'JD'}, options={'link_existing': card['id']})
+                comments = self.crm.records['Apostille_Services'][card['id']]['Client_Comments']
+                self.assertEqual('Also asked for: FBI' in comments, len(earlier) < 100)
+                self.assertTrue(comments.startswith(earlier))
+                (note,) = self.crm.notes[('Apostille_Services', card['id'])]
+                self.assertIn('This quote asks for:\n- FBI', note['Note_Content'])
+                self.crm.records['Apostille_Services'].clear()
+
+    def test_an_unfinished_fbi_link_from_before_the_rules_makes_one_lead(self):
+        for state in ('failed', 'retry', 'degraded'):
+            with self.subTest(state=state):
+                quote = quote_with('fbi', 'translation')
+                self.gaql_record(quote)
+                make_link(quote, 'fbi', state=state)
+                self.run_intake(quote)
+                self.assertEqual((len(self.crm.records['Apostille_Services']), self.crm.records['Deals'],
+                                  self.crm.records['Translation_Services']), (1, {}, {}))
+                gaql = self.crm.records['Get_A_Quote_Leads'][quote.zoho_record_id]
+                self.assertEqual((gaql['Service_Progress'], gaql['Lines_Pending']), ('All created', 0))
+                self.crm.records['Apostille_Services'].clear()
+
+    def test_create_all_makes_the_apostille_that_was_only_suggested(self):
+        quote = quote_with('fbi', 'translation', intake_mode='none')
+        self.gaql_record(quote)
+        make_link(quote, 'apostille', state='suggested')
+        with self.captureOnCommitCallbacks(execute=True):
+            handle(sources.for_quote(quote), ['*'], mode='create', trigger='create_all', caller='zoho',
+                   actor={'initials': 'JD'})
+        self.assertEqual((len(self.crm.records['Apostille_Services']), self.crm.records['Deals']), (1, {}))
+
+    def test_primary_mode_keeps_a_dismissed_or_moved_fbi_request_closed(self):
+        for state in ('dismissed', 'moved'):
+            with self.subTest(state=state):
+                quote = quote_with('fbi', intake_mode='primary')
+                self.gaql_record(quote)
+                make_link(quote, 'apostille', state=state)
+                self.assertEqual(self.run_intake(quote), [])
+        self.assertEqual(self.creates('Deals'), [])
+
+    def test_embassy_legalization_beats_an_apostille(self):
+        for keys in (('embassy', 'translation'), ('apostille', 'embassy'), ('fbi', 'embassy', 'translation')):
+            with self.subTest(services=keys):
+                quote = quote_with(*keys)
+                self.gaql_record(quote)
+
+                self.run_intake(quote)
+
+                self.assertEqual({key: link.state for key, link in self.links(quote).items()}, {'embassy': 'created'})
+                self.crm.records['Embassy_Legalization'].clear()
+        self.assertEqual(set(self.created_modules()), {'Embassy_Legalization'})
 
     def test_one_record_per_module(self):
         quote = quote_with('mobile-notary', 'office-notary')
@@ -133,21 +239,21 @@ class AllIntakeTests(EngineTestCase):
                          [f'DCMN · qr:{quote.pk} · possible spam'])
 
     def test_needs_decision_does_not_stop_the_other_service(self):
-        quote = quote_with('apostille', 'translation')
+        quote = quote_with('mobile-notary', 'translation')
         self.gaql_record(quote)
-        open_record = self.crm.add('Apostille_Services', Name='Apostille · by hand', Client_Email=quote.email,
-                                   Status='Initial Contact Made - SEND BY GMAIL')
+        open_record = self.crm.add('Notary_Services', Name='Notary · by hand', Client_Email=quote.email,
+                                   **{NOTARY.stage_field: 'In progress'})
 
         self.run_intake(quote)
 
         links = self.links(quote)
-        self.assertEqual((links['apostille'].state, links['translation'].state), ('needs_decision', 'created'))
-        self.assertEqual([c['id'] for c in links['apostille'].candidates], [open_record['id']])
+        self.assertEqual((links['mobile-notary'].state, links['translation'].state), ('needs_decision', 'created'))
+        self.assertEqual([c['id'] for c in links['mobile-notary'].candidates], [open_record['id']])
         self.assertEqual(self.created_modules(), ['Translation_Services'])
         self.assertEqual(EngineRequest.objects.get().state, 'needs_decision')
 
     def test_rerun_is_idempotent(self):
-        quote = quote_with('apostille', 'fbi', 'translation')
+        quote = quote_with('mobile-notary', 'fingerprinting', 'translation')
         self.gaql_record(quote)
 
         with self.captureOnCommitCallbacks():   # the queued tasks are lost
@@ -164,7 +270,7 @@ class AllIntakeTests(EngineTestCase):
         self.assertEqual(sorted(rerun), sorted(queued))
         self.assertEqual(sorted(again), sorted(queued))
         self.assertEqual(ServiceLink.objects.count(), 3)
-        self.assertEqual(self.created_modules(), ['Apostille_Services', 'Deals', 'Translation_Services'])
+        self.assertEqual(self.created_modules(), ['FINGERPRINT_SERVICES', 'Notary_Services', 'Translation_Services'])
         self.assertEqual({r['status'] for r in EngineRequest.objects.order_by('pk').last().result['results']},
                          {'exists'})
 
@@ -203,11 +309,11 @@ class CreatePendingCommandTests(EngineTestCase):
         return out.getvalue()
 
     def half_done_quote(self, **fields):
-        """A `primary` quote: apostille created at intake, translation, fbi and other left for the buttons."""
-        quote = quote_with('apostille', 'translation', 'fbi', 'other', intake_mode='primary', **fields)
+        """A `primary` quote: notary created at intake, translation, fingerprints and other left for the buttons."""
+        quote = quote_with('mobile-notary', 'translation', 'fingerprinting', 'other', intake_mode='primary', **fields)
         self.gaql_record(quote)
-        record = self.crm.add('Apostille_Services', Name='Apostille · intake')
-        make_link(quote, 'apostille', state='created', caller='system', trigger='intake',
+        record = self.crm.add('Notary_Services', Name='Notary · intake')
+        make_link(quote, 'mobile-notary', state='created', caller='system', trigger='intake',
                   target_record_id=record['id'])
         return quote
 
@@ -216,7 +322,7 @@ class CreatePendingCommandTests(EngineTestCase):
 
         out = self.command('--refs', quote.reference.lower(), '--include-test')
 
-        self.assertIn(f'{quote.reference} create: translation, fbi · skip: apostille (already created), '
+        self.assertIn(f'{quote.reference} create: translation, fingerprinting · skip: mobile-notary (already created), '
                       f'other ({SKIP_NO_TARGET})', out)
         self.assertIn('dry run: 1 quote(s), 2 service(s) to create, nothing changed', out)
         self.assertIn(f'to apply after checking: --refs {quote.reference} --apply', out)
@@ -224,7 +330,7 @@ class CreatePendingCommandTests(EngineTestCase):
         self.assertFalse(EngineRequest.objects.exists())
         self.assertEqual(self.zoho_writes(), [])   # reads only: the GAQL record and one client search per service
         self.assertEqual(sorted(call.url.rsplit('/v2/', 1)[-1] for call in self.http.calls),
-                         ['Deals/search', 'Get_A_Quote_Leads/' + quote.zoho_record_id, 'Translation_Services/search'])
+                         ['FINGERPRINT_SERVICES/search', 'Get_A_Quote_Leads/' + quote.zoho_record_id, 'Translation_Services/search'])
         for private in (quote.full_name, quote.email, quote.phone_e164, quote.phone_raw):
             if private:
                 self.assertNotIn(private, out)
@@ -237,20 +343,20 @@ class CreatePendingCommandTests(EngineTestCase):
 
         request = EngineRequest.objects.get()
         self.assertEqual((request.caller, request.trigger, request.actor, request.services_requested),
-                         ('admin', 'backfill', {'kind': 'system'}, ['translation', 'fbi']))
+                         ('admin', 'backfill', {'kind': 'system'}, ['translation', 'fingerprinting']))
         self.assertTrue(request.client_request_id.startswith(f'qr:{quote.pk}:backfill:'))
-        self.assertIn(f'{quote.reference} {request.ref} running: translation=queued, fbi=queued', out)
+        self.assertIn(f'{quote.reference} {request.ref} running: translation=queued, fingerprinting=queued', out)
         links = {link.service_key: link for link in ServiceLink.objects.all()}
         self.assertEqual({key: link.state for key, link in links.items()},
-                         {'apostille': 'created', 'translation': 'created', 'fbi': 'created'})
+                         {'mobile-notary': 'created', 'translation': 'created', 'fingerprinting': 'created'})
         self.assertEqual((links['translation'].trigger, links['translation'].reason), ('backfill', 'requested'))
-        self.assertEqual(self.creates('Apostille_Services'), [])
-        self.assertEqual((len(self.creates('Translation_Services')), len(self.creates('Deals'))), (1, 1))
+        self.assertEqual(self.creates('Notary_Services'), [])
+        self.assertEqual((len(self.creates('Translation_Services')), len(self.creates('FINGERPRINT_SERVICES'))), (1, 1))
 
         again = self.command('--refs', quote.reference, '--include-test', '--apply')
 
-        self.assertIn(f'{quote.reference} create: - · skip: apostille (already created), '
-                      'translation (already created), fbi (already created)', again)
+        self.assertIn(f'{quote.reference} create: - · skip: mobile-notary (already created), '
+                      'translation (already created), fingerprinting (already created)', again)
         self.assertEqual(EngineRequest.objects.count(), 1)
         self.assertEqual(ServiceLink.objects.count(), 3)
 
@@ -278,7 +384,7 @@ class CreatePendingCommandTests(EngineTestCase):
 
         self.assertNoHttp()   # left-out quotes are never read from Zoho
         out = self.command('--since', real.created_at.date().isoformat(), '--include-test')
-        self.assertIn(f'{real.reference} create: translation, fbi', out)
+        self.assertIn(f'{real.reference} create: translation, fingerprinting', out)
         self.assertNotIn(suspect.reference, out)
         self.assertIn('1 quote(s) left out', out)
         self.assertEqual(self.zoho_writes(), [])
@@ -312,14 +418,14 @@ class CreatePendingZohoChecksTests(EngineTestCase):
         return out.getvalue()
 
     def half_done_quote(self, *, days_old: int = 0, **gaql_fields):
-        """A `primary` quote, `days_old` days old: apostille created at intake, translation left for its button."""
-        quote = quote_with('apostille', 'translation', intake_mode='primary')
+        """A `primary` quote, `days_old` days old: notary created at intake, translation left for its button."""
+        quote = quote_with('mobile-notary', 'translation', intake_mode='primary')
         if days_old:
             QuoteSubmission.objects.filter(pk=quote.pk).update(created_at=timezone.now() - timedelta(days=days_old))
             quote.refresh_from_db()
         self.gaql_record(quote, **gaql_fields)
-        record = self.crm.add('Apostille_Services', Name='Apostille · intake')
-        make_link(quote, 'apostille', state='created', caller='system', trigger='intake',
+        record = self.crm.add('Notary_Services', Name='Notary · intake')
+        make_link(quote, 'mobile-notary', state='created', caller='system', trigger='intake',
                   target_record_id=record['id'])
         return quote
 
@@ -387,11 +493,20 @@ class CreatePendingZohoChecksTests(EngineTestCase):
 
                 skip = (f"translation (client has Translation_Services record {record['id']}, open or made since "
                         'the quote: check it, then use the Create button)')
-                self.assertIn(f'{quote.reference} create: - · skip: apostille (already created), {skip}', dry)
+                self.assertIn(f'{quote.reference} create: - · skip: mobile-notary (already created), {skip}', dry)
                 self.assertIn(skip, out)
                 self.assert_nothing_created(quote)
                 ServiceLink.objects.all().delete()
                 self.crm.records['Translation_Services'].clear()
+
+    def test_an_fbi_request_looks_in_the_fbi_pipeline_too(self):
+        quote = quote_with('fbi', intake_mode='primary')
+        self.gaql_record(quote)
+        deal = self.crm.add('Deals', Deal_Name='FBI · by hand', Email_1=quote.email, Stage='In progress',
+                            Created_Time=timezone.now().isoformat())
+        out = self.command('--refs', quote.reference, '--include-test')
+        self.assertIn(f"{quote.reference} create: -", out)
+        self.assertIn(f"client has Deals record {deal['id']}", out)
 
     def test_closed_earlier_orders_do_not_stop_the_create(self):
         quote = self.half_done_quote(days_old=60)
@@ -402,7 +517,7 @@ class CreatePendingZohoChecksTests(EngineTestCase):
 
         out = self.command('--refs', quote.reference, '--include-test', '--apply')
 
-        self.assertIn(f'{quote.reference} create: translation · skip: apostille (already created)', out)
+        self.assertIn(f'{quote.reference} create: translation · skip: mobile-notary (already created)', out)
         link = ServiceLink.objects.get(service_key='translation')
         self.assertEqual((link.state, link.origin), ('adopted', 'adopted_key'))   # the engine adopts its own key
         self.assertEqual(self.creates('Translation_Services'), [])
@@ -450,28 +565,28 @@ class RerunAfterDismissalTests(EngineTestCase):
                 self.assertEqual(self.creates('Apostille_Services'), [])
 
     def test_rerun_retries_a_failed_service_and_keeps_the_dismissal(self):
-        quote = self.scenario('all', 'apostille', 'translation', 'fbi')
-        make_link(quote, 'apostille', state='failed', last_error_code='INTERNAL')
+        quote = self.scenario('all', 'mobile-notary', 'translation', 'fingerprinting')
+        make_link(quote, 'mobile-notary', state='failed', last_error_code='INTERNAL')
         make_link(quote, 'translation', state='dismissed')
 
         self.rerun(quote)
 
         links = {link.service_key: link.state for link in ServiceLink.objects.filter(quote=quote)}
-        self.assertEqual(links, {'apostille': 'created', 'translation': 'dismissed', 'fbi': 'created'})
-        self.assertEqual(EngineRequest.objects.get().services_requested, ['apostille', 'fbi'])
+        self.assertEqual(links, {'mobile-notary': 'created', 'translation': 'dismissed', 'fingerprinting': 'created'})
+        self.assertEqual(EngineRequest.objects.get().services_requested, ['mobile-notary', 'fingerprinting'])
         self.assertEqual(self.creates('Translation_Services'), [])
 
     def test_dismissed_link_keeps_its_module(self):
-        quote = self.scenario('all', 'mobile-notary', 'office-notary', 'apostille')
+        quote = self.scenario('all', 'mobile-notary', 'office-notary', 'translation')
         make_link(quote, 'mobile-notary', state='dismissed')
 
         self.assertEqual(plan_services(quote, INTAKE_LEFT_ALONE),
-                         (['apostille'], [('mobile-notary', 'dismissed'),
+                         (['translation'], [('mobile-notary', 'dismissed'),
                                           ('office-notary', 'same Zoho module as mobile-notary')]))
         self.rerun(quote)
 
         self.assertEqual(self.creates('Notary_Services'), [])
-        self.assertEqual(len(self.creates('Apostille_Services')), 1)
+        self.assertEqual(len(self.creates('Translation_Services')), 1)
 
     def test_created_link_holds_its_module_before_a_failed_one(self):
         quote = self.scenario('all', 'office-notary', 'mobile-notary')

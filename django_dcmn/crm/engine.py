@@ -17,9 +17,10 @@ from django.db.models import F, Max, Q
 from django.utils import timezone
 
 from quotes import contract as c
+from quotes import plan
 from quotes.models import QuoteLine
 
-from . import adoption, flags, limits, messages, registry, schema, sources, tid, zoho
+from . import adoption, flags, leads, limits, messages, registry, schema, sources, tid, zoho
 from .alerts import alert_ops
 from .contacts import find_or_create
 from .models import EngineRequest, ServiceLink
@@ -44,6 +45,7 @@ TOKEN_CACHE_KEY = zoho.TOKEN_CACHE_KEY   # the legacy token entry (orders.zoho_s
 POLL_URL = '/api/crm/v1/jobs/{job_id}/'
 
 DONE_LINK_STATES = ('created', 'adopted')
+DEAD_LINK_STATES = (plan.MOVED,)        # a person's click starts a new record; the intake leaves it alone
 RUNNABLE_STATES = ('pending', 'retry')
 GOOD_STATUSES = frozenset({'created', 'adopted', 'exists', 'no_target', 'suggested', 'dry_run', 'preview',
                            'dismissed'})
@@ -180,7 +182,7 @@ def _handle(request: EngineRequest, source, services: list[str], *, mode: str, t
         return _refuse(request, 429, 'rate_limited', messages.RATE_LIMITED, started)
 
     requested = list(src.requested)   # before the manager lines below: they keep reason=manager
-    if effective == 'create' and src.kind == 'quote':
+    if effective == 'create' and src.kind == 'quote' and caller != 'system' and not options.get('move'):
         _add_manager_lines(src, keys)
 
     call = _Call(request=request, src=src, mode=effective, trigger=trigger, caller=caller, actor=actor,
@@ -189,7 +191,7 @@ def _handle(request: EngineRequest, source, services: list[str], *, mode: str, t
     if call.runnable:
         _run_or_queue(call, results, single=len(keys) == 1 and '*' not in services)
     if call.touched:
-        _schedule_writeback(src.key)
+        schedule_writeback(src.key)
     return _answer(call, results, started)
 
 
@@ -216,13 +218,16 @@ def _latest_link(source_key: str, service_key: str) -> ServiceLink | None:
 def _expand(src: SourceRef, services: list[str], options: dict) -> list[str]:
     keys = registry.expand([s for s in services if s != '*'], src.requested)
     if '*' in services:
-        for key in registry.expand(['*'], src.requested):
+        # A quote's "create everything" is its lead plan: one apostille or embassy lead, or one lead per service.
+        planned = leads.quote_plan(src.quote) if src.kind == 'quote' else None
+        wanted = list(planned.leads) if planned else src.requested
+        for key in registry.expand(['*'], wanted):
             link = _latest_link(src.key, key)
             state = link.state if link else None
-            if state in ('created', 'adopted', 'dismissed'):
+            if state in ('created', 'adopted', *plan.GONE_STATES):
                 continue
-            if state == 'suggested' and not options.get('include_suggested'):
-                continue
+            if state == 'suggested' and not options.get('include_suggested') and not (planned and key == planned.single):
+                continue            # (an apostille once only suggested for an FBI check is the quote's one lead now)
             keys.append(key)
     return list(dict.fromkeys(keys))
 
@@ -239,10 +244,12 @@ def _needs_create(src: SourceRef, keys: list[str]) -> bool:
 
 
 def _add_manager_lines(src: SourceRef, keys: list[str]) -> None:
-    """A v5 service the client did not request becomes a `QuoteLine(source=manager)` (DESIGN §7.8 step 5)."""
+    """A v5 service the client did not request becomes a `QuoteLine(source=manager)` (DESIGN §7.8 step 5). The
+    quote's own apostille lead (made for an FBI line) is not a new service."""
     quote = src.quote
+    planned = leads.quote_plan(quote).leads
     for key in keys:
-        if key in c.SERVICE_KEYS and key not in src.requested:
+        if key in c.SERVICE_KEYS and key not in src.requested and key not in planned:
             position = (quote.lines.aggregate(top=Max('position'))['top'] or 0) + 1
             QuoteLine.objects.get_or_create(quote=quote, service_key=key,
                                             defaults={'position': position, 'source': 'manager'})
@@ -281,7 +288,9 @@ def _link_for(call: _Call, key: str) -> tuple[ServiceLink | None, bool]:
     """(link, created now); (None, False) when a racing "create again" holds the next seq (in_progress)."""
     current = _latest_link(call.src.key, key)
     initial = 'suggested' if call.mode == 'suggest' else 'pending'
-    if call.options.get('create_again') and current is not None and call.mode == 'create':
+    again = call.options.get('create_again') or (
+        current is not None and current.state in DEAD_LINK_STATES and call.caller != 'system')
+    if again and current is not None and call.mode == 'create':
         try:
             with transaction.atomic():
                 rows = list(ServiceLink.objects.select_for_update()
@@ -309,6 +318,8 @@ def _one_service(call: _Call, key: str) -> dict:
             return {'service': key, 'status': 'failed', 'error_code': 'zoho_unavailable'}
         except zoho.ZohoPermanent as exc:
             return {'service': key, 'status': 'failed', 'error_code': exc.code, 'error_field': exc.field}
+    if call.mode == 'create' and not call.options.get('move') and _is_leaving(call.src, key):
+        return {'service': key, 'status': 'in_progress', 'moving': True}
     link, created = _link_for(call, key)
     if link is None:
         return {'service': key, 'status': 'in_progress'}
@@ -317,6 +328,16 @@ def _one_service(call: _Call, key: str) -> dict:
         result = link_result(link)
         return {**result, 'status': 'exists'} if link.state in DONE_LINK_STATES else result
     return _prepare_create(call, link, created)
+
+
+def _is_leaving(src: SourceRef, key: str) -> bool:
+    """The opened card is being moved to another pipeline: a service made from it now would be made twice."""
+    from . import moves
+
+    if src.kind == 'quote' or not src.record_id or not moves.in_open_move(src.module, src.record_id, leaving=True):
+        return False
+    link = _latest_link(src.key, key)
+    return link is None or link.state not in DONE_LINK_STATES
 
 
 def _preview(call: _Call, key: str) -> dict:
@@ -347,11 +368,22 @@ def _prepare_create(call: _Call, link: ServiceLink, created: bool) -> dict:
     """Decide what a create click does with the link's current state; runnable links are collected."""
     options = call.options
     spec = registry.get(link.service_key)
+    move, stored = options.get('move'), (link.overrides or {}).get('move')
+    if not created and (move or stored) and link.state in (*RUNNABLE_STATES, 'creating'):
+        return {**link_result(link), 'status': 'in_progress'}       # a move waits for Zoho: it is not replaced
+    if move:             # a new move: what the last one of this link did is history
+        update_writeback(link, lambda stored: {k: v for k, v in stored.items() if k != 'move'})
+    if move and link.state in DONE_LINK_STATES:      # into the record the quote already has there
+        _save(link, overrides={**(link.overrides or {}), 'move': move}, request=call.request)
+        _schedule_move(link.pk)
+        return link_result(link)
     if options.get('link_existing'):
+        if stored and link.state in DONE_LINK_STATES and link_result(link)['status'] == 'queued':
+            return {**link_result(link), 'status': 'in_progress'}
         return _link_existing(call, link, spec, str(options['link_existing']))
     if link.state in DONE_LINK_STATES:
         return _check_exists(call, link, spec)
-    if link.state == 'target_deleted':
+    if link.state in ('target_deleted', *DEAD_LINK_STATES):
         return link_result(link)
     if link.state == 'needs_decision' and not options.get('create_new'):
         return link_result(link)
@@ -359,8 +391,12 @@ def _prepare_create(call: _Call, link: ServiceLink, created: bool) -> dict:
         return {**link_result(link), 'status': 'in_progress'}
 
     overrides = dict(link.overrides or {})
+    if move or overrides.get('move'):       # a move that made no card leaves nothing for the next click
+        overrides = {}
     if options.get('create_new'):
         overrides['create_new'] = True
+    if move:
+        overrides['move'] = move
     if isinstance(options.get('overrides'), dict):
         overrides.update({k: v for k, v in options['overrides'].items() if k in ('stage', 'owner_id', 'comment_append')})
     if not created or overrides != (link.overrides or {}):
@@ -397,12 +433,17 @@ def _check_exists(call: _Call, link: ServiceLink, spec: ServiceSpec) -> dict:
     try:
         record = zoho.get(spec.module, link.target_record_id, fields=['id'], timeout=call.budget.timeout())
     except (zoho.ZohoTransient, zoho.ZohoPermanent):
-        return {**link_result(link), 'status': 'exists'}   # cannot check now; Django says it exists
+        return _exists(link)   # cannot check now; Django says it exists
     if record is None:
         _save(link, state='target_deleted', request=call.request)
         call.touched = True
         return link_result(link)
-    return {**link_result(link), 'status': 'exists'}
+    return _exists(link)
+
+
+def _exists(link: ServiceLink) -> dict:
+    """The record was there before this click, so an earlier move of it is not this click's news."""
+    return {k: v for k, v in link_result(link).items() if k not in ('moved_from', 'move_problem')} | {'status': 'exists'}
 
 
 def _link_existing(call: _Call, link: ServiceLink, spec: ServiceSpec, record_id: str) -> dict:
@@ -417,10 +458,13 @@ def _link_existing(call: _Call, link: ServiceLink, spec: ServiceSpec, record_id:
         return {**link_result(link), 'status': 'failed', 'error_code': 'zoho_unavailable'}
     except zoho.ZohoPermanent as exc:
         return {**link_result(link), 'status': 'failed', 'error_code': exc.code}
+    # An earlier move of this link, done or failed, is over: this is another card.
+    overrides = {k: v for k, v in (link.overrides or {}).items() if k not in ('move', 'stage', 'create_new')}
+    update_writeback(link, lambda kept: {k: v for k, v in kept.items() if k != 'move'})
     phone = any(c.get('id') == record_id and c.get('match') == 'phone_lead' for c in link.candidates or [])
     _save(link, state='adopted', origin='adopted_phone' if phone else 'adopted_manual', target_module=spec.module,
           target_record_id=record_id, target_url=spec.url(record_id), done_at=timezone.now(), lease_until=None,
-          request=call.request, trigger=call.trigger[:40], caller=call.caller[:12], actor=call.actor)
+          overrides=overrides, request=call.request, trigger=call.trigger[:40], caller=call.caller[:12], actor=call.actor)
     call.touched = True
     return {**link_result(link), 'status': 'adopted'}
 
@@ -453,7 +497,13 @@ def _publish(link_id: int) -> None:
     transaction.on_commit(lambda: run_service_link.delay(link_id))
 
 
-def _schedule_writeback(source_key: str) -> None:
+def _schedule_move(link_id: int) -> None:
+    from .tasks.moves import finish_move
+
+    transaction.on_commit(lambda: finish_move.delay(link_id))
+
+
+def schedule_writeback(source_key: str) -> None:
     from .tasks.writeback import writeback_source
 
     transaction.on_commit(lambda: writeback_source.apply_async((source_key,), countdown=WRITEBACK_COUNTDOWN_S))
@@ -517,10 +567,19 @@ def link_result(link: ServiceLink | None) -> dict:
     """The per-service result of a link (DESIGN §8.2)."""
     if link is None:
         return {}
+    from . import moves     # moves imports this module
+
     status = LINK_STATUS.get(link.state, link.state)
+    move = moves.request_of(link)
+    if move and link.state in DONE_LINK_STATES and moves.is_open(link):
+        status = 'queued'       # the new card exists; the old one is still being copied
     result = {'service': link.service_key, 'status': status, 'module': link.target_module or None,
               'id': link.target_record_id or None, 'url': link.target_url or None,
               'tracking_id': link.tracking_id or None, 'link_id': link.pk}
+    if move and link.state not in plan.GONE_STATES:
+        result['moved_from'] = move.get('label') or ''
+        if moves.progress(link).get('state') == 'stuck':
+            result['move_problem'] = moves.progress(link).get('code') or 'stuck'
     if link.state == 'adopted':
         result['origin'] = link.origin
     if link.state in DONE_LINK_STATES:
@@ -595,7 +654,7 @@ def _run(link_id: int, *, budget: limits.Budget, source: SourceRef | None = None
         logger.exception('engine_run_error link=%s', link.pk)
         _retry_or_fail(link, 'internal', '')
     finally:
-        _schedule_writeback(link.source_key)
+        schedule_writeback(link.source_key)
         refresh_request(link.request)
     return link.state
 
@@ -604,6 +663,21 @@ def _attempt(link: ServiceLink, budget: limits.Budget, source: SourceRef | None)
     spec = registry.get(link.service_key)
     src = source or sources.for_link(link, timeout=budget.timeout())
     facts = sources.facts_for(src, link.service_key)
+    move, moved_card = (link.overrides or {}).get('move'), None
+    if move:
+        from . import moves
+
+        facts, moved_card = moves.prepare(link, facts, src)
+        if move.get('into'):
+            record = zoho.get(spec.module, move['into'], timeout=budget.timeout())
+            if record is None:
+                _fail(link, 'not_found', '')
+                return
+            built = registry.build(spec, facts, source_kind=src.kind, key=link.external_key)
+            moves.fill(link, spec, built, moved_card, record, budget)
+            _adopted(link, spec, adoption.Adoption(move['into'], 'adopted_manual', record), record)
+            _schedule_move(link.pk)
+            return
     found = adoption.find_existing(link, spec, facts, src, budget=budget)
     if isinstance(found, adoption.Existing):
         _save(link, state='target_deleted' if found.deleted else 'created', lease_until=None)
@@ -618,11 +692,13 @@ def _attempt(link: ServiceLink, budget: limits.Budget, source: SourceRef | None)
             return
         if record is not None and (found.origin != 'adopted_copy' or _claim_copy(link, spec, found.record_id)):
             _adopt(link, spec, facts, src, found, record, budget)
+            if move:
+                _schedule_move(link.pk)
             return
     if isinstance(found, adoption.Candidates):
         _save(link, state='needs_decision', candidates=found.items, lease_until=None)
         return
-    _create(link, spec, facts, src, budget)
+    _create(link, spec, facts, src, budget, moved_card)
 
 
 def _own_lost_create(link: ServiceLink, found: adoption.Adoption, record: dict) -> bool:
@@ -662,6 +738,10 @@ def _adopt(link: ServiceLink, spec: ServiceSpec, facts, src: SourceRef, found: a
     adoption.enrich(link, spec, facts, record, budget=budget, source_kind=src.kind)
     if found.duplicates:   # merged into the stored dict: a running write-back keeps its own keys
         update_writeback(link, lambda stored: {**stored, 'duplicate_copies': found.duplicates})
+    _adopted(link, spec, found, record)
+
+
+def _adopted(link: ServiceLink, spec: ServiceSpec, found: adoption.Adoption, record: dict) -> None:
     _save(link, state='adopted', origin=found.origin, target_module=spec.module, target_record_id=found.record_id,
           target_url=spec.url(found.record_id), done_at=timezone.now(), lease_until=None, last_error='',
           last_error_code='',
@@ -682,12 +762,19 @@ def _contact(link: ServiceLink, facts, budget: limits.Budget) -> None:
     client['contact_id'] = contact_id
 
 
-def _create(link: ServiceLink, spec: ServiceSpec, facts, src: SourceRef, budget: limits.Budget) -> None:
+def _create(link: ServiceLink, spec: ServiceSpec, facts, src: SourceRef, budget: limits.Budget,
+            moved_card: dict | None = None) -> None:
     _contact(link, facts, budget)
     overrides = link.overrides or {}
     extra = [str(overrides['comment_append'])[:500]] if overrides.get('comment_append') else []
+    if spec.key == plan.APOSTILLE and plan.FBI in src.requested and moved_card is None:
+        extra += _fbi_cards(link, facts, src, budget)
     payload = registry.build(spec, facts, source_kind=src.kind, key=link.external_key, extra_comments=extra,
                              stage=overrides.get('stage') or None)
+    if moved_card is not None:
+        from . import moves
+
+        payload = moves.payload(link, spec, payload, moved_card)
     if overrides.get('owner_id'):
         payload['Owner'] = {'id': str(overrides['owner_id'])}
     guarded = schema.guard(spec.module, payload, spec.blocking)
@@ -698,6 +785,8 @@ def _create(link: ServiceLink, spec: ServiceSpec, facts, src: SourceRef, budget:
     if guarded.dropped and spec.client.comments in record:
         record[spec.client.comments] = _with_dropped(record[spec.client.comments], guarded.dropped,
                                                      registry.field_length(spec.module, spec.client.comments))
+    if moved_card is not None:
+        moves.take_tracking(link, moved_card)
     tracking_id = tid.mint_silent(spec.module, spec.key, facts, link)
     if tracking_id:
         record['Tracking_ID'] = tracking_id
@@ -707,6 +796,13 @@ def _create(link: ServiceLink, spec: ServiceSpec, facts, src: SourceRef, budget:
     _created(link, spec, result.id, new=result.created)
 
 
+def _fbi_cards(link: ServiceLink, facts, src: SourceRef, budget: limits.Budget) -> list[str]:
+    """An FBI request is made as an apostille lead: say so when the client already has an open card in Deals."""
+    fbi = registry.get(plan.FBI)
+    cards = adoption.candidates_for(link, fbi, facts, src, budget)
+    return [f'This client already has a card in {fbi.module_label}: {card["url"]}' for card in cards[:3]]
+
+
 def _created(link: ServiceLink, spec: ServiceSpec, record_id: str, *, new: bool) -> None:
     """The record exists: the link is `created` first, then the bookkeeping, which can never undo that."""
     _save(link, state='created', origin='created', target_module=spec.module, target_record_id=record_id,
@@ -714,6 +810,8 @@ def _created(link: ServiceLink, spec: ServiceSpec, record_id: str, *, new: bool)
           last_error='', last_error_code='')
     logger.info('engine_created link=%s module=%s id=%s new=%s', link.pk, spec.module, record_id, new)
     steps = [('tid_record_id', tid.set_record_id), ('tid_created_email', tid.maybe_send_created_email)]
+    if (link.overrides or {}).get('move'):      # the client got their emails when the lead was made
+        steps = [('finish_move', lambda l: _schedule_move(l.pk))]
     if new:
         steps.insert(0, ('count_create', lambda l: limits.count_create(l.source_key, l.caller)))
     for name, step in steps:
@@ -738,13 +836,17 @@ def _with_dropped(comments: str, dropped: list[tuple[str, str]], limit: int) -> 
 
 
 def _degrade(link: ServiceLink, spec: ServiceSpec, blocked: list[str]) -> None:
-    _save(link, state='degraded', lease_until=None, last_error=f'blocked: {",".join(blocked)}',
-          last_error_code='schema_drift')
+    # A move is not re-armed: when Zoho is fixed days later, the manager may have handled the lead another way.
+    moving = bool((link.overrides or {}).get('move'))
+    _save(link, state='failed' if moving else 'degraded', lease_until=None,
+          last_error=f'blocked: {",".join(blocked)}', last_error_code='schema_drift')
     logger.warning('engine_degraded link=%s module=%s fields=%s', link.pk, spec.module, ','.join(blocked))
     alert_ops('schema_drift', spec.module, f'Zoho schema drift: {spec.label} creates stopped',
               f'{spec.module}: the guard blocked {", ".join(blocked)} for link {link.external_key} '
               f'({link.request.ref if link.request else "no request"}). Nothing was created. '
-              'Fix Zoho (or crm/registry.py by PR); the reconciler re-arms the link once validation passes.')
+              'Fix Zoho (or crm/registry.py by PR); ' + (
+                  'then the manager moves the lead again.' if moving else
+                  'the reconciler re-arms the link once validation passes.'))
 
 
 def _retry_or_fail(link: ServiceLink, code: str, field: str) -> None:

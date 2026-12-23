@@ -62,9 +62,10 @@ SERVICE_URL_PATTERNS = [
     ]),
 ]
 
-# Zoho module mapping
+# Zoho module a call goes to. An FBI call is an unconfirmed request, and the sales team works those as
+# apostille leads: the FBI pipeline (Deals) holds paid orders only.
 SERVICE_TO_ZOHO_MODULE = {
-    'fbi': 'Deals',
+    'fbi': 'Apostille_Services',
     'embassy': 'Embassy_Legalization',
     'translation': 'Translation_Services',
     'apostille': 'Apostille_Services',
@@ -73,6 +74,25 @@ SERVICE_TO_ZOHO_MODULE = {
     'notary': 'Notary_Services',
     'quote': 'Get_A_Quote_Leads',
 }
+# Zoho module of a web form order of each type.
+ORDER_ZOHO_MODULE = {**SERVICE_TO_ZOHO_MODULE, 'fbi': 'Deals'}
+
+
+def calls_of_service(service_type: str) -> Q:
+    """The calls about this service, and those whose lead a manager moved into its pipeline."""
+    module = ORDER_ZOHO_MODULE.get(service_type)
+    query = Q(detected_service=service_type)
+    if module and module != SERVICE_TO_ZOHO_MODULE['quote']:       # nobody moves a lead to Get A Quote
+        at_home = [service for service, home in SERVICE_TO_ZOHO_MODULE.items() if home == module]
+        query |= Q(zoho_module=module) & ~Q(detected_service__in=at_home)
+    return query
+
+
+def is_in_order_pipeline(phone_lead: 'PhoneCallLead', order_type: str) -> bool:
+    """The call's Zoho record is in the module of this order type, so the order can be written into it. An FBI call
+    (in Apostille) and a lead moved to another pipeline are not: the order gets a record of its own."""
+    module = ORDER_ZOHO_MODULE.get(order_type)
+    return not phone_lead.zoho_module or not module or phone_lead.zoho_module == module
 
 
 def detect_service_from_url(landing_url: str) -> Tuple[Optional[str], Optional[str]]:
@@ -124,7 +144,7 @@ def find_duplicate_phone_lead(phone: str = None, email: str = None, service_type
     Check if a phone call lead already exists with the same contact info AND service type.
 
     CRITICAL: Only searches within the same service pipeline.
-    FBI call → Only matches FBI phone leads
+    FBI call → Only matches FBI phone leads (one left in Deals from before FBI calls went to Apostille is no lead)
     I-9 call → Only matches I-9 phone leads
 
     Args:
@@ -160,11 +180,12 @@ def find_duplicate_phone_lead(phone: str = None, email: str = None, service_type
     # CRITICAL: Filter by service type to avoid cross-service duplicates
     # FBI phone lead should NOT match I-9 phone lead even with same phone
     if service_type:
-        query &= Q(detected_service=service_type)
+        query &= calls_of_service(service_type)
         logger.info(f"🔍 Checking for duplicate phone lead in '{service_type}' pipeline only")
 
     if query:
-        existing = PhoneCallLead.objects.filter(query).order_by('-created_at').first()
+        leads = PhoneCallLead.objects.filter(query).order_by('-created_at')
+        existing = next((lead for lead in leads if not _is_unconfirmed_in_deals(lead)), None)
         if existing:
             logger.info(f"🔄 Found existing phone lead: {existing.id} (phone={phone}, service={service_type})")
             return existing
@@ -172,12 +193,33 @@ def find_duplicate_phone_lead(phone: str = None, email: str = None, service_type
     return None
 
 
+def _is_unconfirmed_in_deals(lead: 'PhoneCallLead') -> bool:
+    """An FBI call from before FBI calls went to Apostille that nobody took into work: a new call of the client is a
+    new lead. A deal in work, one a manager moved to Deals or a paid order's is the client's real card."""
+    from crm.models import ServiceLink
+    from ..zoho_sync import get_record_by_id
+
+    if lead.detected_service != 'fbi' or lead.zoho_module != 'Deals' or lead.matched_with_form:
+        return False
+    if not lead.zoho_lead_id:
+        return True
+    if ServiceLink.objects.filter(target_module='Deals', target_record_id=lead.zoho_lead_id).exists():
+        return False
+    try:
+        deal = get_record_by_id('Deals', lead.zoho_lead_id, ['Stage'])
+    except Exception:
+        logger.exception('Stage of deal %s not read', lead.zoho_lead_id)
+        return True         # rather a second lead than a call nobody sees
+    return deal is None or deal.get('Stage') == 'Phone Call Received'
+
+
 def find_matching_order(phone: str = None, email: str = None, service_type: str = None) -> Optional[Tuple[str, int, object]]:
     """
     Search for matching web form order by phone/email within the same service pipeline.
 
     CRITICAL: Only searches within the same service type.
-    FBI phone call → Only matches FBI orders
+    FBI phone call → Only matches FBI orders, and only paid ones: an unpaid one is not in Zoho, so skipping the
+    call would lose the client
     I-9 phone call → Only matches I-9 orders
 
     Args:
@@ -230,7 +272,10 @@ def find_matching_order(phone: str = None, email: str = None, service_type: str 
             query |= Q(email__iexact=email)
 
         if query:
-            order = model.objects.filter(query).order_by('-created_at').first()
+            orders = model.objects.filter(query)
+            if order_type == 'fbi':
+                orders = orders.filter(is_paid=True)
+            order = orders.order_by('-created_at').first()
             if order:
                 logger.info(f"✅ Found matching {order_type} order: {order.id}")
                 return (order_type, order.id, order)
@@ -693,6 +738,8 @@ def process_whatconverts_phone_lead(webhook_data: Dict) -> Optional['PhoneCallLe
             logger.info(f"⚠️ Found duplicate phone lead by contact info: {duplicate.id}")
             # Preserve existing Zoho sync data if already synced
             preserve_fields = {'zoho_lead_id', 'zoho_attribution_id', 'zoho_synced', 'zoho_module'}
+            if not parsed['detected_service']:
+                parsed['detected_service'] = duplicate.detected_service     # a call from a general page
             for key, value in parsed.items():
                 if key in preserve_fields and getattr(duplicate, key, None):
                     continue  # Don't overwrite existing Zoho IDs

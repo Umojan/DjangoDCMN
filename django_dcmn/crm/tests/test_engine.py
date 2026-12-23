@@ -204,7 +204,8 @@ class TokenThrottleTests(EngineCase):
 class ExpandTests(EngineCase):
     def test_star_skips_suggested_and_done(self):
         quote = saved_quote('v5_success', body_changes=rename_to_test)
-        self.handle(quote, ['apostille'])
+        quote.lines.filter(service_key='apostille').update(service_key='mobile-notary')
+        self.handle(quote, ['mobile-notary'])
         self.handle(quote, ['translation'], mode='suggest', caller='rules', trigger='rule:x')
 
         result = self.handle(quote, ['*'], caller='panel', trigger='create_all')
@@ -215,6 +216,18 @@ class ExpandTests(EngineCase):
         self.assertEqual(result.http_status, 202)
         self.assertEqual([(r['service'], r['status']) for r in result.body['results']], [('translation', 'queued')])
         self.assertTrue(result.body['message'].startswith('Creating Translation.'))
+
+    def test_star_makes_one_lead_of_an_apostille_quote(self):
+        quote = saved_quote('v5_success', body_changes=rename_to_test)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            result = self.handle(quote, ['*'])
+        self.assertEqual([r['service'] for r in result.body['results']], ['apostille'])
+
+        result = self.handle(quote, ['*'], caller='panel', trigger='create_all')     # the translation goes with it
+        self.assertEqual(result.body['message'], messages.NOTHING_TO_DO)
+        result = self.handle(quote, ['translation'], caller='panel', trigger='panel')   # a manager can still split it
+        self.assertEqual([(r['service'], r['status']) for r in result.body['results']], [('translation', 'queued')])
 
     def test_star_refused_on_rel_sources(self):
         record = self.crm.add(GAQL_MODULE, Client_Name='ZZ TEST legacy', GET_A_QUOTE_LEADS='Apostille Service')
@@ -376,7 +389,7 @@ class CreateAgainTests(EngineTransactionTestCase):
             return original(queryset, *args, **kwargs)
 
         with patch.object(QuerySet, 'select_for_update', spy), patch('crm.engine._publish'), \
-                patch('crm.engine._schedule_writeback'):
+                patch('crm.engine.schedule_writeback'):
             second = self.handle(quote)
             third = self.handle(quote)
 

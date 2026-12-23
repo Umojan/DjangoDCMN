@@ -30,6 +30,9 @@ KEY_FIELD = 'External_Order_Key'
 
 Timeout = tuple[float, float]
 DEFAULT_TIMEOUT: Timeout = (5, 15)
+FILE_TIMEOUT: Timeout = (5, 90)     # an attachment of up to 40 MB
+RELATED_MAX_PAGES = 10
+EMAIL_MAX_PAGES = 20
 RECORD_WRITES = frozenset({'POST', 'PUT', 'PATCH'})
 
 # Circuit breaker, shared by intake and engine: 5 transient errors within 120 s open it for 60 s.
@@ -104,27 +107,29 @@ class CreateResult:
 
 # --- Transport ----------------------------------------------------------------------------------
 
-def zoho_call(method: str, path: str, *, params: dict | None = None, json: dict | None = None,
-              api: str = 'v2', timeout: Timeout = DEFAULT_TIMEOUT) -> dict | None:
-    """One Zoho request: the parsed JSON body, None on 204.
+def zoho_call(method: str, path: str, *, params: dict | None = None, json: dict | None = None, files=None,
+              raw: bool = False, api: str = 'v2', timeout: Timeout = DEFAULT_TIMEOUT) -> dict | bytes | None:
+    """One Zoho request: the parsed JSON body, None on 204. `files` sends a multipart form (an attachment, which has
+    no "trigger"); `raw` returns the bytes of a 200 answer (a file).
 
     Raises CircuitOpen (no HTTP) while the circuit is open, ZohoTransient or ZohoPermanent otherwise.
     """
     method = method.upper()
     path = path.lstrip('/')
-    if method in RECORD_WRITES and api == 'v2' and 'trigger' not in (json or {}):
+    if method in RECORD_WRITES and api == 'v2' and files is None and 'trigger' not in (json or {}):
         raise ValueError(f'{method} {path}: a record write must send "trigger" (invariant 4)')
     if circuit_is_open():
         raise CircuitOpen(f'{method} {path}: circuit open', code='CIRCUIT_OPEN')
     url = f'{API_BASES[api]}/{path}'
     try:
-        response = _send(method, url, path, params=params, json=json, timeout=timeout)
+        response = _send(method, url, path, params=params, json=json, files=files, timeout=timeout)
         if response.status_code == 401 and _error_code(response) not in NO_REFRESH_401_CODES:
             if _is_fast(timeout):   # no second refresh inside a short budget: the next call refreshes
                 _forget_token(response.request_token)
             else:
-                response = _send(method, url, path, params=params, json=json, timeout=timeout, force_refresh=True)
-        body = _parse(method, path, response)
+                response = _send(method, url, path, params=params, json=json, files=files, timeout=timeout,
+                                 force_refresh=True)
+        body = response.content if raw and response.status_code == 200 else _parse(method, path, response)
     except CircuitOpen as exc:   # the token cooldown: no HTTP was made, so not a Zoho failure
         logger.info('zoho_no_call method=%s path=%s code=%s', method, path, exc.code)
         raise
@@ -143,7 +148,7 @@ def _is_fast(timeout: Timeout) -> bool:
     return timeout[1] <= INLINE_READ_MAX_S
 
 
-def _send(method: str, url: str, path: str, *, params, json, timeout: Timeout,
+def _send(method: str, url: str, path: str, *, params, json, timeout: Timeout, files=None,
           force_refresh: bool = False) -> requests.Response:
     # A fast call refreshes within its own timeout; a background one with the legacy (5, 45).
     refresh_timeout = timeout if _is_fast(timeout) else LEGACY_TOKEN_TIMEOUT
@@ -158,7 +163,8 @@ def _send(method: str, url: str, path: str, *, params, json, timeout: Timeout,
         raise ZohoPermanent(f'{method} {path}: token refresh failed', code='TOKEN_REFRESH') from exc
     headers = {'Authorization': f'Zoho-oauthtoken {token}'}
     try:
-        response = requests.request(method, url, headers=headers, params=params, json=json, timeout=timeout)
+        response = requests.request(method, url, headers=headers, params=params, json=json, timeout=timeout,
+                                    **({'files': files} if files is not None else {}))
     except requests.Timeout as exc:
         raise ZohoTransient(f'{method} {path}: timeout', code='TIMEOUT') from exc
     except requests.RequestException as exc:
@@ -427,6 +433,62 @@ def add_note(module: str, record_id: str, title: str, content: str, *,
 def list_notes(module: str, record_id: str, *, timeout: Timeout = DEFAULT_TIMEOUT) -> list[dict]:
     body = zoho_call('GET', f'{module}/{record_id}/Notes', params={'per_page': 200}, timeout=timeout)
     return list((body or {}).get('data') or [])
+
+
+def related(module: str, record_id: str, name: str, *, timeout: Timeout = DEFAULT_TIMEOUT) -> list[dict]:
+    """Every record of a related list (Notes, Attachments, Tasks, …), all pages; [] when it is empty."""
+    rows: list[dict] = []
+    for page in range(1, RELATED_MAX_PAGES + 1):
+        body = zoho_call('GET', f'{module}/{record_id}/{name}', params={'per_page': 200, 'page': page},
+                         timeout=timeout) or {}
+        rows += body.get('data') or []
+        if not (body.get('info') or {}).get('more_records'):
+            return rows
+    raise ZohoPermanent(f'GET {module}/{record_id}/{name}: more than {RELATED_MAX_PAGES} pages', code='TOO_MANY')
+
+
+def sent_emails(module: str, record_id: str, *, timeout: Timeout = DEFAULT_TIMEOUT) -> list[str]:
+    """`12 Dec 2026 · Subject` of the emails sent from the record; [] when Zoho cannot list them."""
+    rows: list[str] = []
+    params: dict = {}
+    for _ in range(EMAIL_MAX_PAGES):         # ten emails a page
+        try:
+            body = zoho_call('GET', f'{module}/{record_id}/Emails', params=params, api='v6', timeout=timeout) or {}
+        except ZohoPermanent:
+            return rows
+        rows += [' · '.join(part for part in (str(mail.get('time') or mail.get('sent_time') or '')[:10],
+                                              str(mail.get('subject') or '(no subject)')) if part)
+                 for mail in body.get('Emails') or [] if isinstance(mail, dict)]
+        info = body.get('info') or {}
+        if not info.get('more_records') or not info.get('next_index'):
+            return rows
+        params = {'index': info['next_index']}
+    return [*rows, '… and older ones']
+
+
+def delete(module: str, record_id: str, *, timeout: Timeout = DEFAULT_TIMEOUT) -> None:
+    """Move a record to the Zoho Recycle Bin (60 days) without firing workflows; a record already gone is fine."""
+    path = f'{module}/{record_id}'
+    try:
+        result_id(zoho_call('DELETE', path, params={'wf_trigger': 'false'}, timeout=timeout), 'DELETE', path)
+    except ZohoPermanent:
+        if get(module, record_id, fields=['id'], timeout=timeout) is not None:
+            raise
+
+
+def download(module: str, record_id: str, attachment_id: str, *, timeout: Timeout = FILE_TIMEOUT) -> bytes:
+    """The content of one attachment (b'' on 204)."""
+    return zoho_call('GET', f'{module}/{record_id}/Attachments/{attachment_id}', raw=True, timeout=timeout) or b''
+
+
+def attach_file(module: str, record_id: str, name: str, content: bytes, *, timeout: Timeout = FILE_TIMEOUT) -> str:
+    path = f'{module}/{record_id}/Attachments'
+    return result_id(zoho_call('POST', path, files={'file': (name, content)}, timeout=timeout), 'POST', path)
+
+
+def attach_link(module: str, record_id: str, url: str, *, timeout: Timeout = DEFAULT_TIMEOUT) -> str:
+    path = f'{module}/{record_id}/Attachments'
+    return result_id(zoho_call('POST', path, files={'attachmentUrl': (None, url)}, timeout=timeout), 'POST', path)
 
 
 def add_tags(module: str, record_id: str, tags: list[str], *, timeout: Timeout = DEFAULT_TIMEOUT) -> bool:

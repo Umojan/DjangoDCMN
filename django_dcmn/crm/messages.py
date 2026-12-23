@@ -23,8 +23,23 @@ REFUSED_SPAM = 'This quote is marked Spam. Change Quote Status first, or use Add
 NOTHING_TO_DO = 'Nothing to create: every service of this quote is already done.'
 
 TRIGGER_WORDS = {'zoho_button': 'button', 'create_all': 'Create all', 'intake': 'intake', 'panel': 'panel',
-                 'staff': 'staff panel', 'gmail': 'Gmail'}
+                 'staff': 'staff panel', 'gmail': 'Gmail', 'move': 'move'}
 DONE = ('created', 'adopted', 'exists')
+MOVING = 'Moving the lead to {name}: the card, its notes, files and tasks. This takes up to a minute.'
+MOVED = 'Moved to {name}. The {label} card is gone (Zoho keeps it in the Recycle Bin for 60 days).'
+LOST_MOVED = ('The lead is in {name} now, but somebody deleted the {label} card before its notes and files were '
+              'copied. Vlad has been alerted; the old card is in the Zoho Recycle Bin.')
+HALF_MOVED = ('The lead is in {name} now, but the {label} card could not be removed, so both exist. '
+              'Vlad has been alerted; work the new card.')
+
+LEAVING = 'This lead is being moved to another pipeline. Refresh in a minute and go on from the new card.'
+NOT_MOVED = 'The {label} lead was not moved: {why}. It is still where it was. Ref {ref}.'
+NOT_MOVED_WHY = {
+    'closed': 'somebody closed it meanwhile', 'has_invoice': 'it got a Square invoice meanwhile',
+    'paid_order': 'it is a paid website order now', 'quote_card': 'its stage was changed meanwhile',
+    'source_not_found': 'it was not found in Zoho', 'not_found': 'the card to move it into was not found in Zoho',
+    'schema_drift': 'the fields of {name} were changed in Zoho. Vlad has been alerted',
+}
 
 
 def label(service: str) -> str:
@@ -73,6 +88,14 @@ def _join(names: list[str]) -> str:
 def _one(result: dict, *, mode: str, ref: str, ref_label: str) -> str:
     status, name = result.get('status'), label(result.get('service', ''))
     on = 'this quote' if ref_label.startswith('Q-') else 'this record'
+    if result.get('moved_from') and status in DONE:
+        problem = result.get('move_problem')
+        text = MOVED if not problem else LOST_MOVED if problem == 'old_card_gone' else HALF_MOVED
+        return text.format(name=module_label(result), label=result['moved_from'])
+    if result.get('moved_from') and status == 'failed':
+        code = result.get('error_code') or 'an error'
+        why = NOT_MOVED_WHY.get(code, f'Zoho said {code}. Vlad has been alerted').format(name=module_label(result))
+        return NOT_MOVED.format(label=result['moved_from'], why=why, ref=ref)
     if status == 'created':
         return f'{name} created in {module_label(result)}. Opening it.'
     if status == 'adopted':
@@ -119,7 +142,7 @@ def _one(result: dict, *, mode: str, ref: str, ref_label: str) -> str:
         stage = f' at {result["stage"]}' if result.get('stage') else ''
         return f'{prefix}: would create {name} in {module_label(result)}{stage}. Nothing was written.'
     if status == 'in_progress':
-        return IN_PROGRESS
+        return LEAVING if result.get('moving') else IN_PROGRESS
     return f'{name}: {status}.'
 
 
@@ -128,6 +151,9 @@ def message_for(results: list[dict], *, mode: str, ref: str = '', ref_label: str
     if not results:
         return NOTHING_TO_DO
     queued = [label(r['service']) for r in results if r.get('status') == 'queued']
+    moving = next((r for r in results if r.get('status') == 'queued' and r.get('moved_from')), None)
+    if moving:
+        return MOVING.format(name=module_label(moving))
     if queued:
         done = [label(r['service']) for r in results if r.get('status') in DONE]
         text = f'Creating {_join(queued)}. The quote updates in about 15 seconds.'

@@ -65,6 +65,28 @@
     </div>
     {% endif %}
 
+    {% if move_leads %}
+    <div class="card">
+        <h2>Move a lead to another pipeline</h2>
+        {% if move_leads|length == 1 %}
+        <input type="hidden" name="move_lead" value="{{ move_leads.0.value }}">
+        {% endif %}
+        <div class="row">
+            {% if move_leads|length > 1 %}
+            <label>Lead <select name="move_lead">
+                {% for lead in move_leads %}<option value="{{ lead.value }}">{{ lead.label }}</option>{% endfor %}
+            </select></label>
+            {% else %}<span><strong>{{ move_leads.0.label }}</strong> →</span>{% endif %}
+            <label>{% if move_leads|length > 1 %}To {% endif %}<select name="move_to" aria-label="Move to">
+                <option value="">Pick a pipeline…</option>
+                {% for key, label in move_targets %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+            </select></label>
+            <button type="submit" name="op" value="move">Move</button>
+        </div>
+        <p class="muted" style="margin-top:10px">The card goes there with its details, notes, files and tasks, and leaves the old pipeline. No duplicate is left.</p>
+    </div>
+    {% endif %}
+
     <div class="card">
         <h2>Add a service the client did not ask for</h2>
         {% for key, label in addable %}

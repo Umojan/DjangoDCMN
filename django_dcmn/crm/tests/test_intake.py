@@ -7,9 +7,9 @@ from django.conf import settings
 from django.test import override_settings
 from django.utils import timezone
 
-from crm.intake import start_intake
+from crm.intake import INTAKE_LEFT_ALONE, plan_services, start_intake
 from crm.models import ServiceLink, ServiceSignal
-from crm.tests.support import GAQL_ID, EngineTestCase, saved_quote
+from crm.tests.support import GAQL_ID, EngineTestCase, make_link, saved_quote
 from quotes import flags as quote_flags
 from quotes.models import GAQL_MODULE
 
@@ -95,20 +95,21 @@ class IntakeTests(EngineTestCase):
             f'https://crm.zoho.com/crm/org882204370/tab/CustomModule2/{open_record["id"]}.'))
         self.assertIn('Link it or create new in Add service…', note['Note_Content'])
 
-    def test_implied_apostille_suggested(self):
-        quote = saved_quote('svc_fbi')   # fbi with apostille=yes implies an apostille
+    def test_implied_apostille_is_the_lead_of_the_quote(self):
+        """An FBI check, or an online notary line that needs an apostille, is an apostille lead: nothing to suggest."""
+        quote = saved_quote('svc_fbi')
 
         with override_settings(CRM_ENGINE_MODE='off'):
             self.assertEqual(start_intake(quote.pk), [])
-        signal = ServiceSignal.objects.get()
-        self.assertEqual((signal.kind, signal.service_key, signal.state), ('apostille_implied', 'apostille', 'new'))
-        self.assertFalse(ServiceLink.objects.exists())
+        self.assertFalse(ServiceSignal.objects.exists() or ServiceLink.objects.exists())
+        self.assertEqual(plan_services(quote, INTAKE_LEFT_ALONE), (['apostille'], [('fbi', 'goes with the apostille lead')]))
+        self.assertNoHttp()
 
-        start_intake(quote.pk)
+    def test_implied_apostille_suggested_after_the_manager_dismissed_the_lead(self):
+        quote = saved_quote('svc_fbi')
+        make_link(quote, 'apostille', state='dismissed')
 
-        signal.refresh_from_db()
-        self.assertEqual((signal.state, signal.outcome), ('evaluated', 'suggested'))
-        link = ServiceLink.objects.get()
-        self.assertEqual((link.service_key, link.state), ('apostille', 'suggested'))
-        self.assertEqual(ServiceSignal.objects.count(), 1)
+        self.assertEqual(plan_services(quote, INTAKE_LEFT_ALONE)[0], [])
+        self.assertEqual(start_intake(quote.pk), [])
+        self.assertEqual(ServiceLink.objects.get().state, 'dismissed')
         self.assertNoHttp()

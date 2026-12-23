@@ -527,7 +527,7 @@ def stage_for(spec: ServiceSpec, facts: 'Facts', source_kind: str) -> str:
 def record_name(spec: ServiceSpec, facts: 'Facts') -> str:
     """`Apostille · Maria Fernández · Q-482913` (≤120; the client name is shortened, never the reference)."""
     prefix = TEST_PREFIX if facts.source.get('is_test') else ''
-    label, ref = f'{prefix}{spec.label}', facts.source.get('ref_label') or ''
+    label, ref = f'{prefix}{facts.typed.get("lead_label") or spec.label}', facts.source.get('ref_label') or ''
     name = ' '.join(str(facts.client.get('name') or '').split())
     parts = [label, name, ref] if name else [label, ref]
     text = ' · '.join(part for part in parts if part)
@@ -548,12 +548,13 @@ def comments_block(spec: ServiceSpec, facts: 'Facts', *, extra: list[str] | None
         origin += f' ({quote["n_services"]} services: {quote.get("services_label")})'
     head = [f'[{ref}] {spec.label} · {origin}']
     summary = line.get('summary_server') or ''
-    if ' — ' in summary:
+    if ' — ' in summary and line.get('service_key') == spec.key:   # an apostille for an FBI line says so
         summary = summary.split(' — ', 1)[1]
     if summary and summary != spec.label:
         head.append(summary)
     if line.get('price_text'):
         head.append(f'Price shown: {line["price_text"]}')
+    head += [f'Also asked for: {text}' for text in typed.get('carried') or []]
     if typed.get('channel_label') or typed.get('when_label'):
         contact = f'Contact: {typed.get("channel_label") or "no preference"}'
         head.append(f'{contact} · When: {typed["when_label"]}' if typed.get('when_label') else contact)

@@ -28,6 +28,7 @@ from rest_framework.response import Response
 from rest_framework.utils import json as drf_json
 from rest_framework.views import APIView, set_rollback
 
+from quotes import plan
 from quotes.antispam import client_ip
 from quotes.models import QuoteSubmission
 from quotes.render import ET
@@ -228,22 +229,34 @@ def done_by(link) -> str:
 def source_lines(src: SourceRef) -> list[dict]:
     """Requested services first (in order), then any other service already linked to this source."""
     links = current_links(src.key)
+    leads = plan.carriers(src.quote.lines.all(), links) if src.kind == 'quote' and src.quote is not None else {}
     lines = []
     for key in dict.fromkeys([*src.requested, *links]):
         link = links.get(key)
+        lead, lead_link = leads.get(key, (key, link))
+        carried = lead != key and (link is None or link.state in ('suggested', plan.MOVED))
         state = link.state if link else ('no_target' if key in NO_TARGET else 'requested')
         lines.append({
             'service': key, 'label': messages.label(key), 'requested': key in src.requested, 'state': state,
-            'target_url': (link.target_url or None) if link else None, 'done_by': done_by(link),
+            'target_url': _open_url(lead_link if carried else link), 'done_by': done_by(link), 'carried_by': messages.label(lead) if carried else '',
+            'lead_state': lead_link.state if lead_link else '',
             'candidates': list(link.candidates or []) if link and link.state == 'needs_decision' else [],
             'link_id': link.pk if link else None,
         })
     return lines
 
 
+def _open_url(link) -> str | None:
+    """The card of a link; that of a lead moved out of this source is where it was moved to."""
+    if link is None:
+        return None
+    moved = (link.overrides or {}).get('moved_url') if link.state == plan.MOVED else ''
+    return moved or link.target_url or None
+
+
 def lines_message(lines: list[dict]) -> str:
-    active = [line for line in lines if line['state'] not in ('no_target', 'dismissed')]
-    done = [line for line in active if line['state'] in DONE_LINK_STATES]
+    active = [line for line in lines if line['state'] not in ('no_target', *plan.GONE_STATES)]
+    done = [line for line in active if (line['lead_state'] if line['carried_by'] else line['state']) in DONE_LINK_STATES]
     return f'{len(done)} of {len(active)} services are in Zoho.' if active else messages.NOTHING_TO_DO
 
 

@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass, field
 
 from quotes.models import GAQL_MODULE, QuoteSubmission
+from quotes.plan import lead_line
 
 from . import flags, zoho
 from .facts import FORM_ORDER_LABELS, GAQL_REF_LABEL, SOURCE_FIELD_MAPS, Facts, from_form_order, from_quote, \
@@ -93,6 +94,14 @@ def resolve(module: str, record_id: str, *, timeout: zoho.Timeout = zoho.DEFAULT
                      url, GAQL_REF_LABEL if module == GAQL_MODULE else module.replace('_', ' '), requested, record)
 
 
+def record_key(module: str, record_id: str, record: dict) -> tuple[str, str]:
+    """(source kind, source key) of a record that is not a v5 quote, as `resolve` gives them."""
+    match = FORM_KEY.match(str(record.get(zoho.KEY_FIELD) or ''))
+    if match:
+        return 'form', f'form:{match[1]}:{int(match[2])}'
+    return 'zoho', f'rel:{MODULE_CODES.get(module, module.lower())}:{record_id}'
+
+
 def for_quote(quote: QuoteSubmission, *, record: dict | None = None) -> SourceRef:
     """The source of a v5 quote, from Django (no HTTP)."""
     requested = list(quote.lines.order_by('position').values_list('service_key', flat=True))
@@ -110,8 +119,7 @@ def for_link(link, *, timeout: zoho.Timeout = zoho.DEFAULT_TIMEOUT) -> SourceRef
 
 def facts_for(source: SourceRef, service_key: str) -> Facts:
     if source.kind == 'quote':
-        line = source.quote.lines.filter(service_key=service_key).first()
-        return from_quote(source.quote, line)
+        return from_quote(source.quote, lead_line(source.quote.lines.all(), service_key), lead=service_key)
     if source.kind == 'form':
         order_type, order_id = source.form_order
         signal = ServiceSignal.objects.filter(source_key=source.key, service_key=service_key).first()

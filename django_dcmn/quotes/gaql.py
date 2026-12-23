@@ -5,7 +5,8 @@
 bucket block the create.
 
 The bucket (`GET_A_QUOTE_LEADS`, the column of the GAQL kanban) is `Web Quote Request` (DESIGN D3, C1). With
-QUOTE_SERVICE_BUCKETS on, a quote for one service (translation aside) goes to that service's column instead, as
+QUOTE_SERVICE_BUCKETS on, a quote that becomes one lead (`quotes.plan`: embassy, or an apostille or an FBI check,
+whatever else was asked) and a quote for one service (translation aside) go to that service's column instead, as
 the classic forms did. The record is still created with `trigger: []`, so no copy rule fires on it. Until the copy
 rules fire on a bucket change alone (ZOHO-SETUP Z12), an edit of such a quote in the Zoho UI makes a copy in the
 service module, as it does for the classic forms' quotes.
@@ -15,7 +16,7 @@ from crm import schema
 from crm.schema import GuardResult
 
 from . import contract as c
-from . import flags, geo
+from . import flags, geo, plan
 from .models import GAQL_MODULE, QuoteLine, QuoteSubmission
 from .render import comments_text, line_price_text, line_summary, lines_text, source_page
 
@@ -26,8 +27,8 @@ COPYING_VALUES = frozenset({
     'Apostille Service', 'Notary Service', 'Translation Service', 'Embassy Legalization Services',
     'I-9 Employment Verification Services', 'Fingerprinting Services',
 })
-# The column of a one-service quote (QUOTE_SERVICE_BUCKETS). FBI, records retrieval and other / not sure have
-# no column of their own and stay in `Web Quote Request`.
+# The column of a one-lead quote (QUOTE_SERVICE_BUCKETS). An FBI check goes to the apostille column; records
+# retrieval and other / not sure have no column and stay in `Web Quote Request`.
 SERVICE_BUCKETS = {
     'apostille': 'Apostille Service',
     'embassy': 'Embassy Legalization Services',
@@ -126,11 +127,15 @@ def build_gaql_record(quote: QuoteSubmission, *, subform: bool = False) -> dict:
 
 
 def bucket(quote: QuoteSubmission, lines: list[QuoteLine]) -> str:
-    """The GAQL column: the one service's bucket (translation aside) with QUOTE_SERVICE_BUCKETS on, else
-    `Web Quote Request`. A suspect quote and a package of several services stay in `Web Quote Request`, also when
-    the services share a column (two kinds of notary): the second one is still to be created from the quote."""
+    """The GAQL column with QUOTE_SERVICE_BUCKETS on: the one lead's (`quotes.plan`), else the one service's
+    (translation aside), else `Web Quote Request`. A suspect quote and a package of several leads stay in
+    `Web Quote Request`, also when the services share a column (two kinds of notary): the second one is still to
+    be created from the quote."""
     if not flags.service_buckets() or quote.spam_status == 'suspect':
         return WEB_QUOTE_REQUEST
+    single = plan.quote_plan(lines).single
+    if single:
+        return SERVICE_BUCKETS.get(single, WEB_QUOTE_REQUEST)
     services = {line.service_key for line in lines}
     main = services - set(ADDON_BUCKET_SERVICES) or services
     if len(main) != 1:

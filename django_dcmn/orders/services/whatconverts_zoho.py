@@ -212,8 +212,10 @@ def build_zoho_lead_payload(phone_lead: 'PhoneCallLead') -> Dict:
 
     # --- Apostille_Services ---
     elif zoho_module == 'Apostille_Services':
+        is_fbi = phone_lead.detected_service == 'fbi'
         payload = {
-            'Name': f"Apostille Phone Lead — {name}",
+            'Name': f"Apostille {'(FBI) ' if is_fbi else ''}Phone Lead — {name}",
+            'Document_Type': 'FBI background check' if is_fbi else None,
             'Client_Name': name,
             'Email': phone_lead.contact_email,
             'Phone_Number': phone_lead.contact_phone,

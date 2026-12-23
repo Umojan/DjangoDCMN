@@ -37,6 +37,7 @@ PII_RETENTION = timedelta(days=90)
 TERMINAL_LINK_STATES = ('created', 'adopted', 'dismissed', 'failed', 'target_deleted')
 DONE_SIGNAL_STATES = ('evaluated', 'expired', 'error')   # terminal: the raw language text is no longer read
 OPEN_LINK_STATES = ('failed', 'needs_decision', 'degraded')
+STUCK_MOVE_DAYS = timedelta(days=7)
 OPEN_AFTER = timedelta(hours=24)
 DIGEST_MAX_ITEMS = 50
 
@@ -143,6 +144,12 @@ def digest_text(day: date) -> str:
             f'{link.service_key} {link.state} · {link.source_key}'
             f'{" · " + link.last_error_code if link.last_error_code else ""} · {_admin("crm_servicelink", link.pk)}'
             for link in ServiceLink.objects.filter(state__in=OPEN_LINK_STATES, updated_at__lt=stale)
+            .order_by('updated_at')[:DIGEST_MAX_ITEMS]]),
+        ('Lead moves that need a hand (both cards exist, or the old one was deleted too early)', [
+            f'{link.service_key} {link.target_record_id} · {link.writeback["move"].get("code") or "-"} · '
+            f'{_admin("crm_servicelink", link.pk)}'
+            for link in ServiceLink.objects.filter(writeback__move__state='stuck',
+                                                   updated_at__gte=timezone.now() - STUCK_MOVE_DAYS)
             .order_by('updated_at')[:DIGEST_MAX_ITEMS]]),
         ('Quotes failed to sync', [
             f'{quote.reference} · {quote.sync_step or "-"} · {_admin("quotes_quotesubmission", quote.pk)}'

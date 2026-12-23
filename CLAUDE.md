@@ -474,6 +474,7 @@ This prevents two problems:
 - ALL matching is scoped to SAME service pipeline
 - FBI phone lead does NOT match Embassy order even with same phone number
 - This prevents cross-contamination between service pipelines
+- A lead a manager moved (`crm/moves.py`) is found both by the call's own service and by the pipeline it is in now
 
 ---
 
@@ -482,7 +483,7 @@ This prevents two problems:
 Landing URL patterns determine which Zoho module a phone lead goes to.
 
 **Order matters!** More specific patterns before generic:
-- `/apostille-fbi` → FBI (checked BEFORE `/apostille`)
+- `/apostille-fbi` → service `fbi` (checked BEFORE `/apostille`), but the lead goes to `Apostille_Services`: `Deals` holds only paid web orders and cards managers put there. When the client then pays an FBI order, `crm.moves.absorb` takes the call's untouched card into the deal
 - `/embassy-legalization` → Embassy
 - `/translation-services` → Translation
 - `/triple-seal-marriage` → Marriage

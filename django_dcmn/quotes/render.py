@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from django.utils import timezone
 
 from . import contract as c
-from . import geo
+from . import geo, plan
 from .models import QuoteLine, QuoteSubmission
 
 if TYPE_CHECKING:
@@ -45,6 +45,7 @@ SPAM_SIGNALS = {
 LINK_STATUS = {
     'suggested': 'SUGGESTED',
     'dismissed': 'DISMISSED',
+    'moved': 'MOVED',
     'pending': 'CREATING',
     'creating': 'CREATING',
     'retry': 'CREATING',
@@ -187,8 +188,10 @@ def _lines(quote: QuoteSubmission) -> list[QuoteLine]:
     return list(quote.lines.order_by('position'))
 
 
-def _suggested(lines: Sequence[QuoteLine]) -> list[tuple[str, str]]:
-    """(implied service, reason) for every implied service that is not already a line."""
+def _suggested(lines: Sequence[QuoteLine], links: Mapping[str, 'ServiceLink'] | None = None) -> list[tuple[str, str]]:
+    """(implied service, reason) for every implied service that is not a line; none when one lead takes the quote."""
+    if plan.quote_plan(lines, links).single:
+        return []
     keys = {line.service_key for line in lines}
     found: dict[str, str] = {}
     for line in lines:
@@ -494,12 +497,15 @@ def lines_text(quote: QuoteSubmission, links: Mapping[str, 'ServiceLink'] | None
                limit: int = LINES_MAX) -> str:
     """One row per line with its status in words; `links` maps service_key → ServiceLink (none at create)."""
     lines = _lines(quote)
+    leads = plan.carriers(lines, links)
     rows = []
     for line in lines:
         price = short_price(line.service_key, _tier(line), line.price_flag)
-        status = line_status(line.service_key, (links or {}).get(line.service_key))
+        lead, link = leads[line.service_key]
+        moved = (own := (links or {}).get(line.service_key)) is not None and own.state == plan.MOVED
+        status = line_status(line.service_key, link) if lead == line.service_key else lead_status(lead, link, moved)
         rows.append((f'{line.position}. ', line_summary(line), (f' · {price}' if price else '') + f' — {status}'))
-    for service, reason in _suggested(lines):
+    for service, reason in _suggested(lines, links):
         link = (links or {}).get(service)
         status = '' if link is None or link.state == 'suggested' else f' — {line_status(service, link)}'
         rows.append(('', _suggested_text(service, reason), status))
@@ -520,6 +526,8 @@ def line_status(service_key: str, link: 'ServiceLink | None') -> str:
     """REQUESTED, SUGGESTED, CREATING, CREATED → <module> (<date>, <trigger>), LINKED → <module>, …"""
     if link is None:
         return NO_PIPELINE if service_key in c.NO_TARGET_SERVICES else 'REQUESTED'
+    if link.state == plan.MOVED and (link.overrides or {}).get('moved_label'):
+        return f'MOVED → {link.overrides["moved_label"]}'
     if link.state == 'created':
         when = _day(link.done_at or link.updated_at)
         return f'CREATED → {_module(link)} ({when}, {link.trigger})' if link.trigger else \
@@ -527,6 +535,16 @@ def line_status(service_key: str, link: 'ServiceLink | None') -> str:
     if link.state == 'adopted':
         return f'LINKED → {_module(link)}'
     return LINK_STATUS.get(link.state, link.state.upper())
+
+
+def lead_status(lead: str, link: 'ServiceLink | None', moved: bool = False) -> str:
+    """A line that goes along with another service's lead, or whose own lead was moved there."""
+    text = 'MOVED' if moved else f'WITH THE {c.SERVICE_DISPLAY.get(lead, lead).upper()} LEAD'
+    if link is None:
+        return text
+    if link.state in ('created', 'adopted'):
+        return f'{text} → {_module(link)} ({_day(link.done_at or link.updated_at)})'
+    return f'{text} ({line_status(lead, link)})'
 
 
 def _module(link: 'ServiceLink') -> str:

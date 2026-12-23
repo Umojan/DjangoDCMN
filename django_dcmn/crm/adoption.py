@@ -204,8 +204,9 @@ def _is_open_recent(spec: ServiceSpec, record: dict, created_name: str) -> bool:
 
 
 def candidates_for(link, spec: ServiceSpec, facts: Facts, source, budget: Budget,
-                   found: list[dict] | None = None) -> list[dict]:
-    """Steps 5–6: phone-lead records and open records of the same client (never adopted automatically)."""
+                   found: list[dict] | None = None, every: bool = False) -> list[dict]:
+    """Steps 5–6: phone-lead records and open records of the same client (never adopted automatically). `every`:
+    also the cards of the client's other quotes and orders (where a manager may move a lead to)."""
     created_name = created_field(spec.module)
     items = _phone_lead_candidates(link, spec, source, budget, created_name)
     found = _search_client(spec, facts, budget) if found is None else found
@@ -217,7 +218,7 @@ def candidates_for(link, spec: ServiceSpec, facts: Facts, source, budget: Budget
             continue
         if record.get(spec.stage_field) == PHONE_CALL_RECEIVED:
             items.append(_candidate(spec, record, 'phone_lead', created_name))
-        elif record_id not in linked and not _not_an_fbi_check(spec, record) \
+        elif (every or record_id not in linked and not _not_an_fbi_check(spec, record)) \
                 and _is_open_recent(spec, record, created_name):
             items.append(_candidate(spec, record, 'same_client', created_name))
         seen.add(record_id)
@@ -305,6 +306,15 @@ def enrich_payload(link, spec: ServiceSpec, facts: Facts, record: dict, source_k
         ref = facts.source.get('ref_label') or ''
         if not (existing.startswith('[Q-') or (ref and existing.startswith(f'[{ref}]'))):
             fields[comments] = f'{desired[comments]}\n\n{existing}' if existing.strip() else desired[comments]
+        else:       # the card of an earlier quote: the services this quote sends along must still be on it
+            line, asked = facts.line or {}, list(facts.typed.get('carried') or [])
+            if line.get('service_key') not in (None, link.service_key):     # an FBI check worked as an apostille
+                asked.insert(0, line['summary_server'])
+            also = [text for text in asked if text not in existing]
+            longer = '\n'.join([existing.rstrip(), '', *(
+                f'[{ref}] Also asked for: {text}' if ref else f'Also asked for: {text}' for text in also)])
+            if also and len(longer) <= registry.field_length(spec.module, comments):
+                fields[comments] = longer       # else only the Note of the write-back lists them
     for name in (spec.stage_field, *NEVER_ENRICHED):
         fields.pop(name, None)
     return fields

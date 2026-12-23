@@ -35,6 +35,14 @@ def tid_service(service_key: str, source_kind: str, source_key: str) -> str | No
     return spec.tid_service
 
 
+def service_of(link) -> str | None:
+    """The tracking service of a link's record. A lead moved to Deals is a confirmed FBI client, tracked like a paid
+    FBI order; an FBI check made from a quote has no page."""
+    if link.service_key == 'fbi' and (link.overrides or {}).get('move'):
+        return 'fbi_apostille'
+    return tid_service(link.service_key, link.source_kind, link.source_key)
+
+
 def mint_silent(module: str, service_key: str, facts, link) -> str | None:
     """The tid to send in the create payload, or None when the module's policy is not `mint_silent`.
 
@@ -42,7 +50,7 @@ def mint_silent(module: str, service_key: str, facts, link) -> str | None:
     """
     if flags.tid_policy().get(module) != 'mint_silent':
         return None
-    service = tid_service(service_key, link.source_kind, link.source_key)
+    service = service_of(link)
     if service is None:
         return None
     if link.tracking_id:
@@ -116,6 +124,9 @@ def void_orphan_track(link) -> None:
     track = Track.objects.filter(tid=link.tracking_id).first()
     data = (track.data or {}) if track is not None else {}
     if track is not None and (data.get('origin') != TRACK_ORIGIN or data.get('record_id')):
+        if not link.target_record_id:       # taken over for a move that failed: the page stays with the old card
+            link.tracking_id = ''
+            link.save(update_fields=['tracking_id', 'updated_at'])
         return
     if track is not None:
         track.delete()

@@ -11,16 +11,19 @@ from django.utils import timezone
 from orders.zoho_errors import ZohoPermanentError, ZohoTransientError
 from quotes.models import GAQL_MODULE, QuoteSubmission
 
-from .. import engine, flags, registry, schema, zoho
+from .. import engine, flags, moves, registry, schema, zoho
 from ..adoption import workflow_copies
 from ..models import EngineRequest, ServiceLink
 from ..writeback import needs_retry
+from .moves import finish_move
 from .writeback import writeback_source
 
 logger = logging.getLogger(__name__)
 
 FRESH_PENDING = timedelta(seconds=60)   # a new pending link's own task is usually still in the queue
 WRITEBACK_RETRY_WINDOW = timedelta(days=2)
+MOVE_IDLE = timedelta(minutes=10)       # a move nobody has touched for this long is started again
+MOVE_WINDOW = timedelta(days=14)
 ORPHAN_WINDOW = timedelta(hours=48)
 ORPHAN_MAX_QUOTES = 50
 ORPHAN_CACHE_KEY = 'crm:orphan_copies'   # read by the daily digest (WP6)
@@ -42,7 +45,8 @@ def run_service_link(link_id: int) -> str:
 
 @shared_task(name='crm.tasks.reconcile_service_links')
 def reconcile_service_links() -> str:
-    """Beat, every 120 s: republish due links, recover expired leases, re-arm degraded links, retry write-backs.
+    """Beat, every 120 s: republish due links, recover expired leases, re-arm degraded links, retry write-backs and
+    finish the lead moves that stopped half way.
 
     Only while the engine is live (`dry_run` is a rollback that must stop every create).
     """
@@ -81,7 +85,14 @@ def reconcile_service_links() -> str:
     sources_to_write = {link.source_key for link in recent if needs_retry(link)}
     for source_key in sorted(sources_to_write):
         writeback_source.delay(source_key)
-    return f'recovered={recovered} published={len(due_ids)} rearmed={len(rearmed)} writebacks={len(sources_to_write)}'
+
+    unfinished, silent = moves.unsettled(since=now - MOVE_WINDOW, idle_before=now - MOVE_IDLE)
+    for link_id in unfinished:
+        finish_move.delay(link_id)
+    for link in silent:
+        moves.alert_stuck(link)
+    return (f'recovered={recovered} published={len(due_ids)} rearmed={len(rearmed)} '
+            f'writebacks={len(sources_to_write)} moves={len(unfinished)}')
 
 
 @shared_task(name='crm.tasks.scan_orphan_copies')

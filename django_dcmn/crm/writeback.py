@@ -7,19 +7,20 @@ Recomputed from Django every time, so it converges and is safe to run twice. One
 
 import logging
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Mapping
 
 from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
 from quotes import contract as c
-from quotes import render
+from quotes import plan, render
 from quotes.models import GAQL_MODULE, QuoteSubmission
 
 from . import flags, schema, zoho
 from .alerts import alert_ops
 from .facts import source_url
+from .leads import current_links
 from .messages import label, trigger_word
 from .models import ServiceLink
 from .registry import NO_TARGET
@@ -36,10 +37,11 @@ SUBFORM_STATUS = {
     None: 'Requested', 'suggested': 'Suggested', 'dismissed': 'Dismissed', 'pending': 'Creating',
     'creating': 'Creating', 'retry': 'Creating', 'created': 'Created', 'adopted': 'Linked',
     'needs_decision': 'Needs decision', 'degraded': 'Failed', 'failed': 'Failed', 'target_deleted': 'Requested',
+    'moved': 'Requested',
 }
 # Link state → source Note event.
 SOURCE_EVENTS = {'created': 'created', 'adopted': 'linked', 'needs_decision': 'needs decision', 'failed': 'failed',
-                 'suggested': 'suggested', 'degraded': 'setup changed'}
+                 'suggested': 'suggested', 'degraded': 'setup changed', 'moved': 'moved'}
 
 
 class WritebackBusy(Exception):
@@ -67,28 +69,21 @@ def update_writeback(link: ServiceLink, change: Callable[[dict], dict]) -> dict:
 
 # --- Progress ---------------------------------------------------------------------------------------
 
-def service_progress(links: Iterable[ServiceLink], lines) -> tuple[str, int]:
-    """(Service_Progress, Lines_Pending) of a quote from its lines and their current links."""
-    states = {link.service_key: link.state for link in links}
+def service_progress(leads: Mapping[str, tuple[str, ServiceLink | None]], lines) -> tuple[str, int]:
+    """(Service_Progress, Lines_Pending) of a quote from its lines and the lead each one is in
+    (`quotes.plan.carriers`): a line that goes along with another service's lead is done when that lead is."""
+    states = {key: link.state if link else None for key, (_, link) in leads.items()}
     targetable = [line.service_key for line in lines if line.service_key not in NO_TARGET]
     if not targetable:
         return 'Nothing to create', 0
-    pending = sum(1 for key in targetable if states.get(key) not in ('created', 'adopted', 'dismissed'))
-    active = [key for key in targetable if states.get(key) != 'dismissed']
+    pending = sum(1 for key in targetable if states.get(key) not in (*DONE_STATES, *plan.GONE_STATES))
+    active = [key for key in targetable if states.get(key) not in plan.GONE_STATES]
     done = [key for key in active if states.get(key) in DONE_STATES]
     if len(done) == len(active):
         return 'All created', pending
     if not done:
         return 'Not started', pending
     return 'Partially created', pending
-
-
-def current_links(source_key: str) -> dict[str, ServiceLink]:
-    """The latest link (highest seq) per service of a source."""
-    links: dict[str, ServiceLink] = {}
-    for link in ServiceLink.objects.filter(source_key=source_key).order_by('service_key', 'seq'):
-        links[link.service_key] = link
-    return links
 
 
 # --- Notes ------------------------------------------------------------------------------------------
@@ -121,6 +116,10 @@ def source_note(link: ServiceLink, event: str) -> str:
         return f'{name} → needs a decision: {urls}' + (f' · {ref}' if ref else '')
     if event == 'failed':
         return f'{name} → failed: {link.last_error_code or "error"}' + (f' · {ref}' if ref else '')
+    if event == 'moved':
+        moved = link.overrides or {}
+        by = f' · by {moved["moved_by"]}' if moved.get('moved_by') else ''
+        return f'{name} → moved to {moved.get("moved_label") or "another pipeline"}: {moved.get("moved_url") or ""}{by}'
     if event == 'setup changed':
         return f'{name} → not created, Zoho setup changed ({link.last_error})' + (f' · {ref}' if ref else '')
     return f"{name} → suggested (from the client's answers). Use Create {name} to make it."
@@ -131,8 +130,19 @@ def target_note(link: ServiceLink, source_url: str) -> str:
     if link.state == 'adopted' and link.origin == 'adopted_copy':
         return f'Linked to quote {ref} (this was the auto-copy) {source_url}'.rstrip()
     if link.state == 'adopted':
-        return f'Linked to {ref} {source_url} · {_by(link)}'.replace('  ', ' ')
+        text = f'Linked to {ref} {source_url} · {_by(link)}'.replace('  ', ' ')
+        return '\n'.join([text, *_asked(link)])
     return f'Created from {"quote " if link.quote_id else ""}{ref} {source_url} · {_by(link)}'.replace('  ', ' ')
+
+
+def _asked(link: ServiceLink) -> list[str]:
+    """What the quote asks of a card that was there before it: the card itself still shows the earlier request."""
+    if not link.quote_id or link.quote is None:
+        return []
+    lines = list(link.quote.lines.order_by('position'))
+    leads = plan.carriers(lines, current_links(link.source_key))
+    asked = [render.line_summary(line) for line in lines if leads[line.service_key][0] == link.service_key]
+    return ['This quote asks for:', *(f'- {text}' for text in asked)] if asked else []
 
 
 class _Notes:
@@ -163,6 +173,8 @@ def _source_record(link: ServiceLink) -> tuple[str, str, str]:
 
 def _note_link(link: ServiceLink, notes: _Notes) -> None:
     """The source and target Notes of one link, each once per event; ids kept in `link.writeback`."""
+    if ((link.overrides or {}).get('move') or {}).get('self'):
+        return       # a moved lead without a quote: its source was the old card; crm.moves writes its one Note
     original = dict(link.writeback or {})
     writeback = dict(original)
     module, record_id, url = _source_record(link)
@@ -206,7 +218,8 @@ def _mark_failed(link: ServiceLink, part: str, code: str) -> None:
 
 def _line_fields(quote: QuoteSubmission, links: dict[str, ServiceLink]) -> dict:
     lines = list(quote.lines.order_by('position'))
-    progress, pending = service_progress(links.values(), lines)
+    leads = plan.carriers(lines, links)
+    progress, pending = service_progress(leads, lines)
     done = [key for key, link in links.items() if link.state in DONE_STATES]
     fields = {
         'Quote_Lines_Text': render.lines_text(quote, links),
@@ -216,7 +229,7 @@ def _line_fields(quote: QuoteSubmission, links: dict[str, ServiceLink]) -> dict:
         'Service_Progress': progress,
     }
     if quote.zoho_lines_mode == 'subform':
-        fields[SUBFORM_FIELD] = [_subform_row(quote, line, links.get(line.service_key)) for line in lines]
+        fields[SUBFORM_FIELD] = [_subform_row(quote, line, leads[line.service_key][1]) for line in lines]
     return fields
 
 
