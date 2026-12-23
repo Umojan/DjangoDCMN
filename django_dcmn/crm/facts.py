@@ -5,6 +5,7 @@
 an HTTP call: a missing contact is found or created at create time (`crm.engine`).
 """
 
+import re
 from dataclasses import dataclass
 
 from quotes import contract as c
@@ -219,6 +220,24 @@ def _lookup_id(value) -> str | None:
     return str(value) if value else None
 
 
+# A title with one of these names the service or an unknown caller, not the client.
+NOT_A_NAME = frozenset('''apostille apostilles embassy legalization translation translations notary fingerprint fingerprints
+    fingerprinting fbi background check triple seal verification employment marriage document documents service services
+    phone call caller lead order request client customer wireless unknown'''.split())
+
+
+def _name_in_title(record: dict) -> str | None:
+    """The client's name when a card has it only in its title: typed by hand ("Maria Fernandez") or written for a call
+    ("Notary Phone Lead — Maria Fernandez"). None when the title does not look like a person's name."""
+    title = ' '.join(str(record.get('Name') or record.get('Deal_Name') or '').split())
+    head, dash, name = title.partition(' — ')
+    words = (name if dash and head.endswith('Phone Lead') else title).split()
+    known = {word.strip('.,:()').lower() for word in words} & NOT_A_NAME
+    if not 2 <= len(words) <= 5 or known or re.search(r'[\d@·—]', ' '.join(words)):
+        return None
+    return ' '.join(words)
+
+
 def _client_from_record(field_map: dict[str, str], record: dict) -> dict:
     def text(name: str) -> str | None:
         value = zoho_text(record.get(field_map.get(name, '')))
@@ -226,7 +245,8 @@ def _client_from_record(field_map: dict[str, str], record: dict) -> dict:
 
     phone = text('phone')
     return {
-        'name': text('client_name'), 'email': text('email') or text('other_email'), 'phone_e164': None, 'phone_raw': phone,
+        'name': text('client_name') or _name_in_title(record), 'email': text('email') or text('other_email'),
+        'phone_e164': None, 'phone_raw': phone,
         'contact_id': _lookup_id(record.get(field_map.get('contact_lookup', ''))), 'address': text('address'),
     }
 

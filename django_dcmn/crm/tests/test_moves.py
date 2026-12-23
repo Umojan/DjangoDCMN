@@ -831,6 +831,21 @@ class CarriedValuesTests(MoveCase):
                 self.assertEqual((len(self.crm.records[APOSTILLE]), self.crm.records[source]), (2, {}))
                 self.crm.records[APOSTILLE].clear()
 
+    @override_settings(CRM_ENGINE_TEST_ONLY=False)
+    def test_a_name_that_is_only_in_the_title_goes_along(self):
+        for title, name in (('Maria Fernandez', 'Maria Fernandez'), ('ZZ TEST Move', 'ZZ TEST Move'),
+                            ('Notary Phone Lead — José de la Cruz', 'José de la Cruz'),
+                            ('Notary Phone Lead — Wireless Caller', None), ('Notary Phone Lead — Phone Lead', None),
+                            ('Notary Phone Lead — +12025550168', None), ('Notary Service', None), ('Rush', None)):
+            with self.subTest(title=title):
+                card = self.crm.add('Notary_Services', Name=title, Client_Phone_Number='+12025550168',
+                                    Notary_Stages='Phone Call Received')
+                self.move('Notary_Services', card['id'], 'apostille')
+                new = self.only(APOSTILLE)
+                self.assertEqual(new.get('Client_Name'), name)
+                self.assertEqual(name is not None, bool(name and name in new['Name']))
+                self.crm.records[APOSTILLE].clear()
+
     def test_the_phone_of_an_embassy_card_in_any_format(self):
         for typed in ('+12025550168', '2025550168', '12025550168', '(202) 555-0168', '202-555-0168'):
             with self.subTest(typed=typed):
