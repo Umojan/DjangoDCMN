@@ -26,7 +26,7 @@ from billing.types import Recipient
 from crm import zoho
 from crm.alerts import alert_ops
 
-from . import catalog, clients, flags, notices, times, zoho_sync
+from . import catalog, clients, flags, notices, times, words, zoho_sync
 from .errors import Refused
 from .models import ACTIVE, IN_FLIGHT, Appointment
 
@@ -35,6 +35,8 @@ logger = logging.getLogger(__name__)
 NOT_SENT = frozenset({'CONNECT', 'RATE_LIMITED', 'CIRCUIT_OPEN'})   # Square surely did nothing
 RETRY_S = (45, 60, 180, 600)         # the first is longer than a page waits for Square
 KEY_MAX_AGE = timedelta(hours=12)    # after that the key is not sent again
+ADDRESS_WAIT = timedelta(minutes=1)   # between the two calls of a move of ours, see `_address_back`
+ADDRESS_NAMES = ('address_line_1', 'address_line_2', 'locality', 'administrative_district_level_1', 'postal_code')
 CHANGE_WAIT = timedelta(minutes=2)   # a lost move or cancel is decided by a read after that
 NOTE_MAX = 4000                      # of 4096 in Square
 CLOCK_SKEW = timedelta(seconds=60)
@@ -333,26 +335,58 @@ def move(row: Appointment, *, start: datetime, minutes: int, team_id: str, clien
     change = {'start_at': utc(start), 'minutes': minutes, 'team_id': team_id, 'team_name': team_name,
               'client_note': client_note, 'tell': tell_client and bool(row.client_email), 'by': user.get_username(),
               'key': str(uuid.uuid4()), 'version': booking.version,
-              'note_only': (start, minutes, team_id) == (row.start_at, row.minutes, row.team_id)}
+              'note_only': (start, minutes, team_id) == (row.start_at, row.minutes, row.team_id),
+              'address': _address_of(row, booking)}
     with transaction.atomic():
         locks.hold([_calendar(team_id)])
         if accept != 'busy' and times.ours_in_the_way(team_id, start, minutes, exclude=row.pk):
             raise Refused('busy')
         _claim(row, 'move', change)
-    address = booking.address_fields if row.kind == 'mobile' else {}
-    return _change(row, lambda: _update(square, row, change['key'], body, address))
+    return _change(row, lambda: _address_back(square, _update(square, row, change, body), change))
 
 
-def _update(square: SquareClient, row: Appointment, key: str, body: dict, address: dict) -> SquareBooking:
+def _update(square: SquareClient, row: Appointment, change: dict, body: dict) -> SquareBooking:
+    key, address = change['key'], change['address']
     try:
         return square.update_booking(row.square_booking_id, {'idempotency_key': key, 'booking': body})
     except SquarePermanent as exc:
         if not address or not ADDRESS_FIELD.search(exc.field):
             raise
-    # Its docs say that the address can not change. Its check still asks for it at some appointments of a client's
-    # address, so it gets the one it has.
+    # The docs name a check that asks for the address again.
     return square.update_booking(row.square_booking_id, {
         'idempotency_key': str(uuid.uuid5(uuid.UUID(key), 'address')), 'booking': {**body, 'address': address}})
+
+
+def _address_of(row: Appointment, booking: SquareBooking) -> dict:
+    """The address of a mobile appointment for `_address_back`. Square refuses one with a country."""
+    if row.kind != 'mobile':
+        return {}
+    fields = booking.address_fields
+    if not booking.address:   # lost before: ours is the right one
+        parts = words.split_address(row.place)
+        fields = {'address_line_1': parts.get('street'), 'locality': parts.get('city'),
+                  'administrative_district_level_1': parts.get('state'), 'postal_code': parts.get('zip')}
+    return {name: fields[name] for name in ADDRESS_NAMES if fields.get(name)}
+
+
+def _address_back(square: SquareClient, booking: SquareBooking, change: dict) -> SquareBooking:
+    """Measured on the live account, 24.12.2026: every update takes the address away from an appointment that has one,
+    also when the address is sent along, and sets it on one that has none. So it goes back in a second call. The
+    version in it stops a repeat, which would take the address away again."""
+    address = change.get('address')
+    if not address or booking.address or booking.status not in ACTIVE:
+        return booking
+    body = {'idempotency_key': str(uuid.uuid5(uuid.UUID(change['key']), f'address:{booking.version}')),
+            'booking': {'version': booking.version, 'address': address}}
+    for _try in range(2):
+        try:
+            return square.update_booking(booking.id, body)
+        except (SquarePermanent, WriteBlocked) as exc:
+            logger.warning('booking_address_refused booking=%s code=%s', booking.id, exc.code)
+            break
+        except SquareTransient as exc:   # the same key: Square does it once
+            logger.warning('booking_address_unknown booking=%s code=%s', booking.id, exc.code)
+    return booking   # the page and an alert say that the address is missing
 
 
 def cancel(row: Appointment, *, reason: str, tell_client: bool, user) -> Appointment:
@@ -410,14 +444,16 @@ def _change(row: Appointment, call) -> Appointment:
         if exc.code in NOT_SENT:
             _release(row)
             raise refusal(exc) from None
-        return sync(row.square_booking_id) or row   # done: told as ours. Not seen yet: the tick decides
+        # Done: told as ours. Not seen yet: the tick decides.
+        return sync(row.square_booking_id, by_us=True) or row
     return _apply(row.pk, booking, done=True)
 
 
 # --- What Square says ---------------------------------------------------------------------------------
 
-def sync(booking_id: str) -> Appointment | None:
-    """Read one appointment of ours again (webhook, tick, page). None: it is not on any record."""
+def sync(booking_id: str, *, by_us: bool = False) -> Appointment | None:
+    """Read one appointment of ours again (webhook, tick, page). None: it is not on any record. `by_us`: the
+    caller makes the change that is open."""
     row = Appointment.objects.filter(environment=billing.environment(), square_booking_id=booking_id).first()
     if row is None or not booking_id:
         return None
@@ -429,6 +465,14 @@ def sync(booking_id: str) -> Appointment | None:
         if row.change_op:   # the page and the tick come back to it
             return row
         raise
+    if booking is not None and row.change_op == 'move' and row.change.get('address') and not booking.address \
+            and booking.version > row.change['version']:
+        if not by_us and row.change_at and timezone.now() - row.change_at < ADDRESS_WAIT:
+            return row   # between our two calls
+        try:
+            booking = _address_back(client('write', tries=1), booking, row.change)
+        except SquareError:   # no access: say what is in the calendar
+            pass
     return _apply(row.pk, booking)
 
 
@@ -528,7 +572,7 @@ def _copy_address(row: Appointment, booking: SquareBooking, *, by_us: bool) -> s
     if row.kind != 'mobile' or booking.address == row.square_place:
         return ''
     row.square_place = booking.address
-    if not booking.address or by_us:
+    if not booking.address or (by_us and booking.address != row.place):
         return 'bad'
     row.place = booking.address
     return 'good'

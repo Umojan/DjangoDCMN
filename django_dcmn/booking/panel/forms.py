@@ -25,9 +25,6 @@ LENGTHS = (15, 30, 45, 60, 75, 90, 120, 150, 180, 240)
 NOTE_MAX = 1500
 ADDRESS_FIELDS = ('Service_Address_for_mobile', 'Client_Address_Location', 'Client_Address', 'Address')
 WANTED_FIELDS = ('Appointment_Date_Time', 'Appointment_Date_and_Time_Request')
-ADDRESS = re.compile(r'(?P<street>.+?),\s*(?P<city>[A-Za-z .\'-]{2,60}),?\s+(?P<state>[A-Za-z]{2})[,\s]+'
-                     r'(?P<zip>\d{5})(?:-\d{4})?(?:,?\s*(?:USA|US|United States))?\s*')
-ONLY_ZIP = re.compile(r'(?:ZIP:?\s*)?(\d{5}(?:-\d{4})?)', re.IGNORECASE)   # the website writes 'ZIP 20001'
 # Words in the name of a service in Square, by Zoho module: which one is chosen when the panel opens.
 SERVICE_WORDS = {
     'Deals': 'fingerprint', 'FINGERPRINT_SERVICES': 'fingerprint', 'Notary_Services': 'notary services',
@@ -142,7 +139,7 @@ def from_source(source: SourceRecord, services, offices) -> Values:
     chosen = default_service(source, services, values.kind)
     if chosen is not None:
         values.service, values.minutes = chosen.id, chosen.minutes
-    for name, value in split_address(_address(source)).items():
+    for name, value in words.split_address(_address(source)).items():
         setattr(values, name, value)
     values.client_note = messages.instructions(values.kind, chosen.name if chosen else '')
     values.tell = bool(source.email)
@@ -172,18 +169,6 @@ def _address(source: SourceRecord) -> str:
         region = f'{raw.get("Mailing_State") or ""} {raw.get("Mailing_Zip") or ""}'.strip()
         return ', '.join(str(part) for part in (raw.get('Mailing_Street'), raw.get('Mailing_City'), region) if part)
     return next((clean_text(raw.get(name)) for name in ADDRESS_FIELDS if raw.get(name)), '')
-
-
-def split_address(text: str) -> dict[str, str]:
-    """'1 Main St, Arlington, VA 22201' in its parts; text that is not like that stays in the street."""
-    only_zip = ONLY_ZIP.fullmatch(text.strip())
-    if only_zip:
-        return {'zip': only_zip[1]}
-    match = ADDRESS.fullmatch(text)
-    if not match:
-        return {'street': text[:200]} if text else {}
-    parts = {name: value.strip() for name, value in match.groupdict().items()}
-    return parts | {'state': parts['state'].upper()}
 
 
 def wanted(source: SourceRecord) -> datetime | None:

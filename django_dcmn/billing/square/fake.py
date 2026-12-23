@@ -90,7 +90,7 @@ def empty_state() -> dict:
                  location('L_OLD', 'Old office', 'INACTIVE')]
     return {'counters': {}, 'locations': {item['id']: item for item in locations}, 'customers': {}, 'orders': {},
             'invoices': {}, 'payments': {}, 'refunds': {}, 'subscriptions': {}, 'keys': {}, 'events': [],
-            # What Square may do and its docs do not say: {'address': 'ask'|'lose', 'only_bookable': True}
+            # What Square may do and its docs do not say: {'address': 'ask'|'lose' (for good), 'only_bookable': True}
             'quirks': {}, 'faults': [], 'bookings': {}, 'services': [
                 service('SVC_NOTARY', 'Notary services', 60, ['TM_ANN', 'TM_BOB']),
                 service('SVC_FINGER', 'Fingerprinting services', 30, ['TM_ANN', 'TM_BOB', 'TM_CAT']),
@@ -501,8 +501,10 @@ class FakeTransport:
                 raise Refused(400, 'BAD_REQUEST', 'location_id')
             if data.get('location_type') not in ('BUSINESS_LOCATION', 'CUSTOMER_LOCATION'):
                 raise Refused(400, 'BAD_REQUEST', 'location_type')
-            if data['location_type'] == 'CUSTOMER_LOCATION' and not (data.get('address') or {}).get('address_line_1'):
-                raise Refused(400, 'BAD_REQUEST', 'address')
+            address = data.get('address') or {}
+            if data['location_type'] == 'CUSTOMER_LOCATION' and not address.get('address_line_1') \
+                    or 'country' in address:   # measured on the live account
+                raise Refused(400, 'BAD_REQUEST', 'booking.address')
             for name in ('customer_note', 'seller_note'):
                 _limit(data, name, 4096)
             return {'booking': _public(self._new_booking(data, source='API'))}
@@ -548,12 +550,16 @@ class FakeTransport:
             if booking['status'] not in ('ACCEPTED', 'PENDING'):
                 raise Refused(400, 'BAD_REQUEST', 'status')
             if set(change) - {'start_at', 'appointment_segments', 'customer_note', 'seller_note', 'address'} \
-                    or change.get('address', booking.get('address')) != booking.get('address'):
+                    or 'address' in change and booking['location_type'] != 'CUSTOMER_LOCATION':
                 raise Refused(400, 'BAD_REQUEST', 'booking')
-            if self._state['quirks'].get('address') == 'ask' and booking.get('address') and 'address' not in change:
+            address, had = change.pop('address', None), booking.get('address')
+            quirk = self._state['quirks'].get('address')
+            if 'country' in (address or {}):
+                raise Refused(400, 'BAD_REQUEST', 'booking.address')
+            if quirk == 'ask' and had and not address:
                 raise Refused(400, 'BAD_REQUEST', 'address1')
-            if self._state['quirks'].get('address') == 'lose' and booking.get('address'):
-                change['address'] = {}
+            if had or address:   # measured on the live account: an update takes the one that is there away
+                change['address'] = {} if had or quirk == 'lose' else address
             if 'appointment_segments' in change:
                 change['appointment_segments'] = self._check_segments(change['appointment_segments'])
             return self._change_booking(booking, **change)

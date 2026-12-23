@@ -10,7 +10,7 @@ from django.utils import timezone
 from billing.tests.panel_support import EMAIL, RECORD, form_of
 from booking import engine, ics, messages, notices, tasks, zoho_sync
 from booking.models import Appointment, Notice, RecordSync
-from booking.panel.forms import split_address
+from booking.words import split_address
 from booking.tests.support import BookingCase, workday, z
 
 

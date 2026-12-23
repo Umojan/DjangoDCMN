@@ -12,7 +12,7 @@ from billing.square.types import SquarePermanent
 from billing.zoho_port import CrmPort
 from booking import catalog, engine, messages, notices, tasks, times, zoho_sync
 from booking.models import Appointment, Notice, RecordSync
-from booking.panel.forms import split_address
+from booking.words import split_address
 from booking.tests.support import PHONE, BookingCase, workday, z
 from booking.tests.test_change import ChangeCase
 from crm import zoho
@@ -308,6 +308,8 @@ class ChosenTimeTests(ChangeCase):
 
 
 class AddressTests(BookingCase):
+    hook = ChangeCase.hook
+
     def setUp(self):
         super().setUp()
         self.row = self.book(**MOBILE)
@@ -316,6 +318,67 @@ class AddressTests(BookingCase):
 
     def move(self):
         return self.send('move', self.fields(self.page(move=self.row.public_id)) | {'slot': f'{z(self.later)}|TM_ANN'})
+
+    def test_a_move_keeps_the_address(self):
+        for hours in (3, 4):
+            self.later = self.start + timedelta(hours=hours)
+            page = self.move()
+            self.row.refresh_from_db()
+            self.assertEqual((self.row.start_at, self.row.error_code, self.row.square_place, self.row.sequence),
+                             (self.later, '', self.row.place, hours - 2))
+            self.assertEqual(self.booking(self.row)['address'], OAK)
+            self.assertNotIn(messages.LOST_ADDRESS, self.text(page))
+        self.hook()
+        self.assertEqual((len(self.mails(EMAIL)), len(mail.outbox)), (2, 4))   # and nobody hears of the second call
+
+    def test_a_webhook_between_the_two_calls(self):
+        real = engine._address_back
+
+        def between(square, booking, change):
+            engine.sync(booking.id)
+            return real(square, booking, change)
+
+        with patch('booking.engine._address_back', between):
+            self.move()
+        self.kept()
+        self.assertEqual((len(self.mails(EMAIL)), len(mail.outbox)), (1, 2))
+
+    def test_the_first_answer_was_lost(self):
+        self.square.fail_next('update_booking', 'timeout', when='after')
+        self.move()
+        self.kept()
+
+    def test_the_second_answer_was_lost(self):
+        real = engine._address_back
+        for when in ('before', 'after'):
+            def lose(square, booking, change):
+                self.square.fail_next('update_booking', 'timeout', when=when)
+                return real(square, booking, change)
+
+            with self.subTest(when), patch('booking.engine._address_back', lose):
+                self.later += timedelta(minutes=30)
+                self.move()
+                self.kept()
+
+    def kept(self):
+        self.row.refresh_from_db()
+        self.assertEqual((self.row.start_at, self.row.change_op, self.row.error_code), (self.later, '', ''))
+        self.assertEqual(self.booking(self.row)['address'], OAK)
+
+    def test_an_address_that_was_lost_before_comes_back(self):
+        self.square.set_quirk('address', 'lose')
+        self.move()
+        self.square.set_quirk('address', '')
+        self.later += timedelta(hours=1)
+        self.assertNotIn(messages.LOST_ADDRESS, self.text(self.move()))
+        self.row.refresh_from_db()
+        self.assertEqual((self.booking(self.row)['address'], self.row.error_code), (OAK, ''))
+
+    def test_an_address_with_a_country(self):
+        with self.square._world() as state:
+            next(iter(state['bookings'].values()))['address']['country'] = 'US'
+        self.move()
+        self.assertEqual(self.booking(self.row)['address'], OAK)
 
     def test_square_asks_for_the_address_again(self):
         self.square.set_quirk('address', 'ask')
