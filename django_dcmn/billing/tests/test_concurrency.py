@@ -393,7 +393,7 @@ class SyncRaceTests(RaceCase):
         self.assertEqual(SquareCustomerLink.objects.filter(square_customer_id='cus_c').count(), 1)
 
     def test_primary_links_of_one_party(self):
-        self.race(*(lambda name=name: customers._save_link(f'zc:{CONTACT}', '', name, origin='matched')
+        self.race(*(lambda name=name: customers.save_link(f'zc:{CONTACT}', '', name, origin='matched')
                     for name in ('cus_a', 'cus_b', 'cus_c')))
         self.assertEqual(SquareCustomerLink.objects.filter(is_primary=True).count(), 1)
         self.assertEqual(SquareCustomerLink.objects.count(), 3)

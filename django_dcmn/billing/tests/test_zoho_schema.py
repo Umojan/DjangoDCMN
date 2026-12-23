@@ -14,6 +14,10 @@ class SpecTests(SimpleTestCase):
     def test_81_fields_on_ten_modules(self):
         names = {module: [spec.api_name for spec in specs if spec.api_name.startswith('Square_')]
                  for module, specs in schema_spec.SPEC.items()}
+        six = [spec.api_name for spec in schema_spec.APPOINTMENT_FIELDS]
+        for module, found in names.items():
+            self.assertEqual(found[-6:], six, module)
+            del found[-6:]
         self.assertEqual(set(names), set(flags.MODULES))
         self.assertEqual(sum(len(found) for found in names.values()), 81)
         eight = [spec.api_name for spec in SQUARE_FIELDS]

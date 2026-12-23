@@ -15,6 +15,7 @@ from billing.square.types import (SquareAuth, SquareCircuitOpen, SquareConflict,
                                   SquareUnknown, WriteBlocked)
 from billing.tests.support import BillingTestCase, make_invoice
 
+NOW = datetime(2026, 12, 24, 15, tzinfo=timezone.utc)
 ARGS = {
     'token_status': {}, 'list_locations': {}, 'search_customers': {'email': 'a@example.com'},
     'get_customer': {'customer_id': 'c'}, 'calculate_order': {'order': {}}, 'get_order': {'order_id': 'o'},
@@ -30,6 +31,11 @@ ARGS = {
     'list_subscriptions': {}, 'create_subscription': {'body': {}},
     'update_subscription': {'subscription_id': 's', 'body': {}},
     'test_subscription': {'subscription_id': 's', 'event_type': 'x'},
+    'booking_profile': {}, 'list_services': {}, 'list_team_profiles': {}, 'get_team_member': {'team_id': 't'},
+    'search_availability': {'service_id': 's', 'location_id': 'L_DC', 'start': NOW, 'end': NOW + timedelta(days=2)},
+    'get_booking': {'booking_id': 'b'}, 'list_bookings': {'start': NOW, 'end': NOW + timedelta(days=2)},
+    'create_booking': {'body': {}}, 'update_booking': {'booking_id': 'b', 'body': {}},
+    'cancel_booking': {'booking_id': 'b', 'version': 0, 'key': 'k'},
 }
 
 

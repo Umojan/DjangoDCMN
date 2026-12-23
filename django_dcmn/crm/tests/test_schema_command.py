@@ -182,30 +182,32 @@ class SchemaTestCase(NoNetworkTestCase):
         return [json.loads(path.read_text(encoding='utf-8')) for path in paths]
 
 
-# DESIGN §6.1–6.3 = ZOHO-SETUP Z3.2 (50 fields) + billing DESIGN §5.2 (81 fields), in apply order.
+# DESIGN §6.1–6.3 = ZOHO-SETUP Z3.2 (50 fields) + billing DESIGN §5.2 (81 fields) + the appointments (60 fields), in apply order.
 SQUARE_ADD = ('Square_Invoice_Status', 'Square_Invoice_Link', 'Square_Invoice_Number', 'Square_Invoiced_Total',
               'Square_Amount_Paid', 'Square_Balance_Due', 'Square_Next_Due', 'Square_Invoices')
+BOOKING_ADD = ('Square_Appointment_Status', 'Square_Appointment_Time', 'Square_Appointment_Type', 'Square_Appointment_With',
+               'Square_Appointment_Place', 'Square_Appointments')
 EXPECTED_ADD = [
     *[(GAQL, name) for name in (
         'Lead_Language', 'Quote_Reference', 'Quote_Status', 'Service_Progress', 'Lines_Pending', 'Primary_Service',
         'Services_Requested', 'Services_Created', 'Quote_Lines_Text', 'Urgency', 'Contact_Preference',
-        'WhatsApp_Opt_In', 'SMS_Opt_In', 'Consent_Version', 'Quote_Source_Page', *SQUARE_ADD)],
+        'WhatsApp_Opt_In', 'SMS_Opt_In', 'Consent_Version', 'Quote_Source_Page', *SQUARE_ADD, *BOOKING_ADD)],
     *[(module, name) for module in ('Apostille_Services', 'Embassy_Legalization') for name in (
         'Quote_Request', 'Quote_Reference', 'Created_From', 'Translation_Required',
-        'Translation_Source_Language', 'Translation_Target_Language', *SQUARE_ADD)],
-    *[('Translation_Services', name) for name in ('Quote_Request', 'Quote_Reference', 'Created_From', *SQUARE_ADD)],
+        'Translation_Source_Language', 'Translation_Target_Language', *SQUARE_ADD, *BOOKING_ADD)],
+    *[('Translation_Services', name) for name in ('Quote_Request', 'Quote_Reference', 'Created_From', *SQUARE_ADD, *BOOKING_ADD)],
     *[('FINGERPRINT_SERVICES', name) for name in (
         'Quote_Request', 'Quote_Reference', 'Created_From',
-        'Translation_Source_Language', 'Translation_Target_Language', *SQUARE_ADD)],
+        'Translation_Source_Language', 'Translation_Target_Language', *SQUARE_ADD, *BOOKING_ADD)],
     *[(module, name) for module in ('Notary_Services', 'I_9_Verification')
-      for name in ('Quote_Request', 'Quote_Reference', 'Created_From', *SQUARE_ADD)],
+      for name in ('Quote_Request', 'Quote_Reference', 'Created_From', *SQUARE_ADD, *BOOKING_ADD)],
     *[('Deals', name) for name in (
         'Quote_Request', 'Quote_Reference', 'Created_From',
-        'Translation_Source_Language', 'Translation_Target_Language', *SQUARE_ADD)],
+        'Translation_Source_Language', 'Translation_Target_Language', *SQUARE_ADD, *BOOKING_ADD)],
     *[('Triple_Seal_Apostilles', name) for name in (
         'Quote_Reference', 'Created_From', 'Translation_Source_Language', 'Translation_Target_Language',
-        *SQUARE_ADD)],
-    *[('Contacts', name) for name in (*SQUARE_ADD, 'Square_Customer_ID')],
+        *SQUARE_ADD, *BOOKING_ADD)],
+    *[('Contacts', name) for name in (*SQUARE_ADD, 'Square_Customer_ID', *BOOKING_ADD)],
 ]
 TITLED_MODULES = ('Apostille_Services', 'Embassy_Legalization', 'Translation_Services', 'FINGERPRINT_SERVICES',
                   'Notary_Services', 'I_9_Verification', 'Deals')
@@ -233,7 +235,7 @@ class PlanTests(SchemaTestCase):
         document = json.loads(target.read_text(encoding='utf-8'))
         plan = document['plan']
         self.assertEqual([(i['module'], i['api_name']) for i in plan if i['action'] == 'ADD'], EXPECTED_ADD)
-        self.assertEqual(len(EXPECTED_ADD), 131)
+        self.assertEqual(len(EXPECTED_ADD), 191)
         manual = {(i['module'], i['api_name'], i['kind'], i['detail']) for i in plan if i['action'] == 'MANUAL'}
         self.assertEqual(manual, EXPECTED_MANUAL)
         self.assertEqual({(i['module'], i['api_name']) for i in plan if i['action'] == 'OK'}, EXPECTED_EXISTING_OK)
@@ -244,7 +246,7 @@ class PlanTests(SchemaTestCase):
         self.assertIn('ADD Quote_Reference text 20', out)
         lookups = {i['module']: i['detail'] for i in plan if i['action'] == 'ADD' and i['api_name'] == 'Quote_Request'}
         self.assertEqual(lookups, {m: f"lookup → Get_A_Quote_Leads, related list '{t}'" for m, t in EXPECTED_TITLES.items()})
-        self.assertIn('ADD 131 · OK 5 · MANUAL 2 · MISMATCH 0 · BLOCKED 0', out)
+        self.assertIn('ADD 191 · OK 5 · MANUAL 2 · MISMATCH 0 · BLOCKED 0', out)
         self.assertEqual((target.parent / '.gitignore').read_text(encoding='utf-8').splitlines()[-1], '*')
 
     def test_plan_makes_only_get_requests(self):

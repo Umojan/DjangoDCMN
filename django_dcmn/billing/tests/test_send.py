@@ -9,6 +9,7 @@ from django.test import override_settings
 
 from billing import customers, flags, limits, rules, scan, send
 from billing.errors import CancelChanged, ConfirmRefused
+from billing.locations import CACHE_KEY
 from billing.models import DiscountRule, Invoice, InvoiceAction, InvoiceStep, PriceItem
 from billing.pricing import LineInput
 from billing.square.client import client as square_client
@@ -611,7 +612,7 @@ class PrecheckTests(EngineCase):
         invoice = self.queued()
         with self.square._world() as state:
             state['locations']['L_DC']['status'] = 'INACTIVE'
-        cache.delete('billing:loc:fake')
+        cache.delete(CACHE_KEY.format(environment='fake'))
         self.process(invoice)
         self.assertEqual((invoice.stage, invoice.return_code), ('building', 'location_bad'))
 

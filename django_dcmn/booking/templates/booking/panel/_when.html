@@ -1,0 +1,21 @@
+<div class="fields">
+    <label class="field"><span>Person</span><select id="team" name="team"><option value="">Anyone who is free</option>{% for person in staff %}<option value="{{ person.id }}"{% if person.id == values.team %} selected{% endif %}>{{ person.name }}</option>{% endfor %}</select></label>
+    <label class="field"><span>How long</span><select id="minutes" name="minutes"{% if "minutes" in bad %} aria-invalid="true"{% endif %}>{% for minutes, text in lengths %}<option value="{{ minutes }}"{% if minutes == values.minutes %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></label>
+</div>
+<div id="slot" data-url="{{ times_url }}" data-day="{{ first_day }}" data-slot="{{ values.slot }}" aria-live="polite"{% if values.custom %} hidden{% endif %}><div class="wait" role="status" style="margin-top:14px"><span class="spin"></span><span>Looking for free times in Square…</span></div></div>
+<label class="tick" style="margin-top:12px"><input type="checkbox" name="custom" value="1" id="custom-tick"{% if values.custom %} checked{% endif %}><span>Another time, or a person who is not offered here</span></label>
+<div id="custom"{% if not values.custom %} hidden{% endif %}>
+    <div class="three" style="margin-top:4px">
+        <label class="field"><span>Date</span><input type="date" id="date" name="date" min="{{ today }}" value="{{ values.date }}"{% if "custom" in bad %} aria-invalid="true"{% endif %}></label>
+        <label class="field"><span>Time, Washington DC</span><input type="time" id="time" name="time" step="300" value="{{ values.time }}"{% if "custom" in bad %} aria-invalid="true"{% endif %}></label>
+        <label class="field"><span>Person</span><select id="custom_team" name="custom_team"{% if "custom" in bad %} aria-invalid="true"{% endif %}><option value="">Choose</option>{% for person in staff %}<option value="{{ person.id }}"{% if person.id == values.custom_team %} selected{% endif %}>{{ person.name }}</option>{% endfor %}</select></label>
+    </div>
+    <p class="hint">We check the calendar of this person before anything is booked.</p>
+</div>
+{% if accept %}
+<div class="msg warn" id="accept">
+    <p><b>{{ accept.text }}</b></p>
+    <label class="tick" style="padding-bottom:0"><input type="checkbox" name="accept" value="{{ accept.code }}"{% if accept.checked %} checked{% endif %}><span>{{ accept.tick }}</span></label>
+    <input type="hidden" name="accept_for" value="{{ accept.what }}">
+</div>
+{% endif %}

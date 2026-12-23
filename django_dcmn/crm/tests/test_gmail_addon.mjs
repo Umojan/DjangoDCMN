@@ -60,6 +60,7 @@ function setup({sender = 'Example Customer <CLIENT@example.test>', to = 'Office 
 }
 
 const panel = 'https://api.dcmobilenotary.net/billing/panel/';
+const booking = 'https://api.dcmobilenotary.net/booking/panel/';
 const invoices = {enabled: true, message: '', pause_reason: ''};
 const contacts = [
   {id: 'a', name: 'First customer', invoice_url: panel + '?module=Contacts&id=a&from=gmail'},
@@ -90,7 +91,6 @@ test('reads Gmail metadata only and forwards the parties with the Google ID toke
   const run = setup({response: {...none, contacts}, replyTo: '"Doe, Jane" <JANE@example.test>'});
   const rendered = JSON.stringify(run.context.onGmailMessage(event));
   assert.match(rendered, /Choose the customer/);
-  assert.match(rendered, /Book appointment/);
   const [{url, options}] = run.requests;
   assert.equal(url, 'https://api.dcmobilenotary.net/api/billing/v1/gmail/context/');
   assert.ok(manifest.urlFetchWhitelist.some(prefix => url.startsWith(prefix)));
@@ -352,4 +352,18 @@ test('opens only a panel URL from the approved host', () => {
   });
   const bad = setup({response: {ok: true, url: 'https://elsewhere.example/panel/'}});
   assert.match(JSON.stringify(bad.context.openServicePanel(service)), /panel is unavailable/);
+});
+
+test('an appointment button for an order and for the contact, with our own link only', () => {
+  const book = {appointment_url: booking + '?module=Deals&id=1&from=gmail'};
+  const direct = {appointment_url: booking + '?module=Contacts&id=a&from=gmail'};
+  const response = {...withOrders, contacts: [{...contacts[0], ...direct}], records: [{...records[0], ...book}]};
+  const rendered = JSON.stringify(setup({response}).context.chooseContact(click({orders: '1'})));
+  assert.match(rendered, /"Book appointment"/);
+  assert.match(rendered, /"Appointment without an order"/);
+  assert.ok(rendered.includes(book.appointment_url));
+  const foreign = {...response, contacts: [{...contacts[0], appointment_url: 'https://evil.test/booking/panel/'}],
+    records: [{...records[0], appointment_url: panel + '?module=Deals&id=1'}]};
+  const refused = JSON.stringify(setup({response: foreign}).context.chooseContact(click({orders: '1'})));
+  assert.doesNotMatch(refused, /[Aa]ppointment/);
 });

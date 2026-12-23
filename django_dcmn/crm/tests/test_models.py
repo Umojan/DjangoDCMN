@@ -22,6 +22,8 @@ from orders.models import PhoneCallLead
 from quotes.models import QuotePhoneMatch
 
 NEW_BEAT_TASKS = {
+    'booking.tasks.tick',
+    'booking.tasks.purge',
     'quotes.tasks.reconcile_quote_submissions',
     'quotes.tasks.link_recent_phone_leads',
     'quotes.tasks.purge_quote_pii',
@@ -41,6 +43,8 @@ NEW_BEAT_TASKS = {
 LEGACY_BEAT_TASKS = {'orders.tasks.reconcile_pending_zoho_syncs', 'reviews.tasks.send_review_reminders'}
 # Tasks queued by code, not by beat, with the arguments of a call.
 QUEUED_TASKS = {
+    'booking.tasks.deliver': (1,),
+    'booking.tasks.write_record': (1,),
     'quotes.tasks.process_quote_submission': (1,),
     'quotes.tasks.send_quote_staff_email': (1,),
     'quotes.tasks.send_quote_confirmation_email': (1,),
@@ -55,6 +59,9 @@ QUEUED_TASKS = {
 }
 # DESIGN §13.1: the default of every flag in settings.py, whatever the environment sets.
 FLAG_DEFAULTS = {
+    'BOOKINGS_ENABLED': '',
+    'BOOKINGS_TEST_ONLY': '',
+    'BOOKINGS_STAFF_EMAILS': '',
     'QUOTE_V3_ENABLED': False,
     'QUOTE_V3_TEST_ONLY': True,
     'QUOTE_V3_ZOHO_SYNC': True,
@@ -116,6 +123,7 @@ FLAG_DEFAULTS = {
 }
 CASTS = {'bool': bool, 'int': int, 'json.loads': json.loads}
 FLAGS_OFF = {
+    'BOOKINGS_ENABLED': '',
     'QUOTE_V3_ENABLED': False,
     'QUOTE_V3_SHADOW_LEGACY': False,
     'QUOTE_V3_CONFIRMATION_EMAIL': False,

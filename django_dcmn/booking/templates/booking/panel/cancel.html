@@ -1,0 +1,24 @@
+{% extends "billing/panel/base.html" %}
+{% block title %}Cancel the appointment{% endblock %}
+{% block panel %}
+{% include "booking/panel/_styles.html" %}
+<form method="post" action="{{ page_url }}" class="card" id="cancel">
+    {% csrf_token %}<input type="hidden" name="op" value="cancel"><input type="hidden" name="appointment" value="{{ item.row.public_id }}"><input type="hidden" name="version" value="{{ item.version }}">
+    <h1>Cancel this appointment?</h1>
+    <p style="margin:8px 0 0"><b>{{ item.when }}</b>, {{ item.length }}{% if item.team %}, with {{ item.team }}{% endif %}<br>{{ item.service }} · {{ item.kind }}{% if item.where %} · {{ item.where }}{% endif %}</p>
+    <label class="field" style="display:block; margin:20px 0 6px"><span>Reason <span class="opt">for our team, the client does not see it</span></span><input type="text" id="reason" name="reason" maxlength="200" minlength="3" required value="{{ reason }}"></label>
+    {% if email %}<label class="tick"><input type="checkbox" name="tell" value="1"{% if tell %} checked{% endif %}><span>Email the client that it is canceled. It leaves their calendar.</span></label>
+    {% else %}<p class="hint">There is no email of this client. Tell them yourself.</p>{% endif %}
+    <div class="end"><button type="submit" class="danger primary">Cancel appointment</button><a class="tap" href="{{ item.details }}">Keep it</a></div>
+</form>
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById('cancel').addEventListener('submit', function (event) {
+    var form = this;
+    if (form.dataset.sent) { event.preventDefault(); return; }
+    form.dataset.sent = '1'; setTimeout(function () { form.querySelector('button').disabled = true; }, 0);
+});
+window.addEventListener('pageshow', function (event) { if (event.persisted) { location.reload(); } });
+</script>
+{% endblock %}

@@ -1,0 +1,60 @@
+{% extends "billing/panel/base.html" %}
+{% block title %}Appointment{% endblock %}
+{% block panel %}
+{% include "booking/panel/_styles.html" %}
+{% if waiting %}<div class="msg" role="status" id="waiting"><span class="spin"></span>{{ checking }}</div>
+{% elif failed %}<div class="msg error" role="alert">{{ failed_text }}</div>
+{% elif done %}<div class="msg ok" role="status">The appointment was {{ done }}.</div>{% endif %}
+{% if item.lost %}<div class="msg error" role="alert">{{ item.lost }}</div>{% endif %}
+{% if pending %}<div class="msg warn" role="status">{{ pending }}</div>{% endif %}
+{% if behind and not waiting %}<div class="msg warn" role="status">{{ behind }}</div>{% endif %}
+<section class="card">
+    <p class="big-day">{{ item.day }}<span>{{ item.span }}</span></p>
+    <p style="margin:10px 0 0"><span class="chip {{ item.css }}">{{ item.status }}</span></p>
+    <dl class="kv" style="margin-top:18px">
+        <dt>Service</dt><dd>{{ item.service }}<small>{{ item.length }}</small></dd>
+        {% if item.team %}<dt>With</dt><dd>{{ item.team }}</dd>{% endif %}
+        <dt>{{ item.kind }}</dt><dd>{{ item.where|default:"No address" }}</dd>
+        <dt>Client</dt><dd>{{ item.row.client_name|default:"No name" }}<small>{{ item.row.client_email|default:"no email" }}</small></dd>
+        {% if item.row.cancel_reason %}<dt>Reason</dt><dd>{{ item.row.cancel_reason }}</dd>{% endif %}
+        {% if not failed and not waiting %}
+        <dt>Email to the client</dt><dd>{% if not client_notice %}Not sent{% elif client_notice.state == "sent" %}Sent{% elif client_notice.state == "failed" %}<span style="color:#991b1b">Could not be sent. Call the client.</span>{% else %}Being sent{% endif %}</dd>
+        {% for notice in staff_notices %}<dt>Email to {{ notice.facts.team|default:"the person" }}</dt><dd>{% if notice.state == "sent" %}Sent{% elif notice.state == "skipped" %}{% if notice.error_code == "no_email" %}No address in Square. Tell them yourself.{% else %}Not sent{% endif %}{% elif notice.state == "failed" %}<span style="color:#991b1b">Could not be sent. Tell them yourself.</span>{% else %}Being sent{% endif %}</dd>{% endfor %}
+        {% if zoho %}<dt>Zoho</dt><dd><span class="dot {{ zoho }}"></span>{% if zoho == "clean" %}Up to date{% elif zoho == "off" %}Not written{% else %}Being written{% endif %}</dd>{% endif %}
+        {% endif %}
+        <dt>Number</dt><dd>{{ item.ref }}{% if item.by_hand %}<small>Made in the Square app</small>{% endif %}</dd>
+    </dl>
+    {% if not waiting %}
+    <div class="end">
+        {% if item.open %}{% if item.move %}<a class="button primary" href="{{ item.move }}">Move</a>{% endif %}{% if item.cancel %}<a class="button" href="{{ item.cancel }}" style="border-color:#b91c1c; color:#b91c1c">Cancel appointment</a>{% endif %}
+        {% if item.may_email %}<form method="post" action="{{ page_url }}">{% csrf_token %}<input type="hidden" name="op" value="send_again"><input type="hidden" name="appointment" value="{{ item.row.public_id }}"><button type="submit">{% if client_notice %}Email the client again{% else %}Email the client{% endif %}</button></form>{% endif %}{% elif behind and item.may_email %}<form method="post" action="{{ page_url }}">{% csrf_token %}<input type="hidden" name="op" value="send_again"><input type="hidden" name="appointment" value="{{ item.row.public_id }}"><button type="submit">Email the client about it</button></form>{% endif %}
+        <a class="tap" href="{{ new_url }}">{% if failed %}Book it again{% else %}All appointments{% endif %}</a>
+    </div>
+    {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+    {% if waiting %}
+    var url = "{{ state_url|escapejs }}", started = Date.now();
+    (function poll() {
+        fetch(url, {credentials: 'same-origin'}).then(function (answer) { return answer.json(); }).then(function (data) {
+            if (data.done) { location.replace("{{ item.details|escapejs }}"); return; }
+            setTimeout(poll, Date.now() - started < 60000 ? 3000 : 15000);
+        }).catch(function () { setTimeout(poll, 10000); });
+    })();
+    {% elif delivering %}
+    var tries = 0;
+    (function poll() {   // "Being sent" turns into "Sent"
+        fetch("{{ state_url|escapejs }}", {credentials: 'same-origin'}).then(function (answer) { return answer.json(); }).then(function (data) {
+            if (data.told) { location.reload(); } else if (++tries < 12) { setTimeout(poll, 2000); }
+        }).catch(function () {});
+    })();
+    {% endif %}
+    Array.prototype.forEach.call(document.querySelectorAll('.end form'), function (form) {
+        form.addEventListener('submit', function () { setTimeout(function () { form.querySelector('button').disabled = true; }, 0); });
+    });
+})();
+</script>
+{% endblock %}

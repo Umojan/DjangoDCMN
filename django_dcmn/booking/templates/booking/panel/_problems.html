@@ -1,0 +1,7 @@
+{% if problems %}
+<div class="msg error" id="error" role="alert" tabindex="-1">
+    {% if problems|length > 1 %}<b>{{ problems|length }} things to fix</b>{% endif %}
+    <ul{% if problems|length == 1 %} style="list-style:none; padding:0; margin:0"{% endif %}>{% for problem in problems %}<li>{% if problem.place %}<a href="#{{ problem.place }}" data-place="{{ problem.place }}">{{ problem.text }}</a>{% else %}{{ problem.text }}{% endif %}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+<div class="msg error" id="offline" role="alert" hidden>{{ offline }}</div>

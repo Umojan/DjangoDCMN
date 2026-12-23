@@ -314,7 +314,7 @@ class FakeEnvironmentTests(CommandCase):
 class SetupTests(CommandCase):
     def test_the_events(self):
         self.assertEqual(set(checks.EVENT_TYPES), fake.EVENT_TYPES)
-        self.assertEqual(len(checks.EVENT_TYPES), 12)
+        self.assertEqual(len(checks.EVENT_TYPES), 14)
 
     def test_plan_changes_nothing(self):
         out = self.ok('square_setup')

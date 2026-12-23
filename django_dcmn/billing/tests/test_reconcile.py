@@ -9,6 +9,7 @@ from django.test import override_settings
 from django.utils import timezone
 
 from billing import flags, rules, slots, sync
+from billing.locations import CACHE_KEY
 from billing.models import Invoice, InvoiceAction, InvoiceLine, OrderAccount, SquareCustomerLink, SquareEvent
 from billing.square.client import client as square_client
 from billing.square.types import SquareUnknown
@@ -350,7 +351,7 @@ class SweepTests(JobCase):
         self.sent()
         self.zoho()['Square_Balance_Due'] = 1.0
         self.square.fail_next('list_locations', '401')
-        cache.delete('billing:loc:fake')
+        cache.delete(CACHE_KEY.format(environment='fake'))
         nightly_sweep()
         self.assertEqual(self.zoho()['Square_Balance_Due'], 100.0)
 

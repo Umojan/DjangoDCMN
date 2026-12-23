@@ -6,7 +6,7 @@ service engine on the module. Order details are for the panel header only and ar
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from django.utils.dateparse import parse_datetime
@@ -124,6 +124,7 @@ class SourceRecord:
     details: tuple[tuple[str, str], ...]
     payment_hint: str
     has_payment: bool
+    raw: dict = field(default_factory=dict, repr=False, compare=False)   # the Zoho record, for the app `booking`
 
 
 # --- One record -------------------------------------------------------------------------------------
@@ -177,7 +178,7 @@ def from_record(module: str, record: dict) -> SourceRecord:
         email=_first(record, source_map.email), phone=_first(record, source_map.phone),
         contact_id=_lookup_id(record.get(source_map.contact)), quote_id=_quote_id(module, record_id, record),
         is_test=is_test_record(module, record), quantity=_quantity(record.get(source_map.quantity)),
-        details=_details(module, record), payment_hint=' · '.join(hints), has_payment=bool(hints))
+        details=_details(module, record), payment_hint=' · '.join(hints), has_payment=bool(hints), raw=record)
 
 
 def _text(value) -> str:

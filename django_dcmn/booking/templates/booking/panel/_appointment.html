@@ -1,0 +1,12 @@
+<div class="appt">
+    <div>
+        <div class="name">{{ item.when }} <span class="chip {{ item.css }}">{{ item.status }}</span></div>
+        <div class="sub">{{ item.service }} · {{ item.length }} · {{ item.kind }}{% if item.team %} · with {{ item.team }}{% endif %}</div>
+        {% if item.where and item.kind != "Office" %}<div class="sub">{{ item.where }}</div>{% endif %}
+        {% if item.lost %}<div class="sub" style="color:#991b1b">{{ item.lost }}</div>{% endif %}
+    </div>
+    <div class="acts">
+        <a class="tap" href="{{ item.details }}">Details</a>
+        {% if item.open %}{% if item.move %}<a class="tap" href="{{ item.move }}">Move</a>{% endif %}{% if item.cancel %}<a class="tap" href="{{ item.cancel }}" style="color:#b91c1c">Cancel</a>{% endif %}{% endif %}
+    </div>
+</div>

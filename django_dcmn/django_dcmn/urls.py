@@ -47,6 +47,7 @@ urlpatterns = [
     path('api/billing/v1/', include('billing.urls_api')),
     path('api/square/webhook/', include('billing.urls_webhook')),
     path('billing/panel/', include('billing.urls_panel')),
+    path('booking/panel/', include('booking.urls')),
     path('billing/i/', include('billing.urls_link')),
     path('api/', include('orders.urls')),
     path('api/reviews/', include('reviews.urls')),

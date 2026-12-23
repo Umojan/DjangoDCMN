@@ -97,6 +97,8 @@ OTHER_LISTS = {'CheckLists': 'Checklist', 'messages__s': 'Message'}      # relat
 NOT_A_LEAD = 'Only a lead can be moved. Open the card in its own pipeline and try again.'
 QUOTE_CARD = 'This is the web quote itself. Pick which of its leads to move.'
 PAID_ORDER = 'This is a paid website order, so it stays where it is. Use Add service… to add another service to it.'
+HAS_APPOINTMENT = ('This card has a coming appointment in Square, so it cannot be moved. Add the service instead, or cancel '
+                   'the appointment first.')
 HAS_INVOICE = 'This card has a Square invoice, so it cannot be moved. Tell Vlad if the invoice is on the wrong card.'
 CLOSED = 'This card is closed (stage "{stage}"). Nothing was moved.'
 SAME_PIPELINE = 'This lead is already in {label}. Nothing was moved.'
@@ -165,6 +167,8 @@ def _refusal(module: str, record: dict) -> Refused | None:
         return Refused('paid_order', PAID_ORDER)
     if _is_invoiced(module, record):
         return Refused('has_invoice', HAS_INVOICE)
+    if _is_booked(module, record):
+        return Refused('has_appointment', HAS_APPOINTMENT)
     if CLOSED_STAGE_PATTERN.search(stage):
         return Refused('closed', CLOSED.format(stage=stage))
     return None
@@ -175,6 +179,14 @@ def _is_invoiced(module: str, record: dict) -> bool:
         return True
     return (OrderAccount.objects.filter(module=module, record_id=str(record.get('id') or ''))
             .filter(Q(invoices__isnull=False) | ~Q(status='')).exists())
+
+
+def _is_booked(module: str, record: dict) -> bool:
+    """The appointment is tied to this card; its time and status would stay in the Recycle Bin."""
+    from booking.models import Appointment   # booking imports billing, and billing imports crm
+
+    return any(row.active and row.start_at > timezone.now() for row in Appointment.objects.filter(
+        account__module=module, account__record_id=str(record.get('id') or '')))
 
 
 # --- Start ------------------------------------------------------------------------------------------
@@ -618,6 +630,8 @@ def _check_old_card(link: ServiceLink, move: dict, old: dict) -> None:
         raise Cancelled(move['id'])
     if _is_invoiced(move['module'], old):
         raise NotCopied('has_invoice', 'an invoice was made on the old card meanwhile')
+    if _is_booked(move['module'], old):
+        raise NotCopied('has_appointment', 'an appointment was booked on the old card meanwhile')
     stage = str(old.get(STAGE_FIELDS[move['module']]) or '')
     if CLOSED_STAGE_PATTERN.search(stage):
         raise NotCopied('closed', f'somebody closed the old card meanwhile (stage "{stage}")')

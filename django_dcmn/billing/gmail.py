@@ -24,6 +24,8 @@ from crm.gmail_views import (
 )
 from quotes.antispam import client_ip
 
+from booking import flags as booking_flags
+
 from . import audit, flags, sources
 from .messages import gmail as messages
 from .panel.context import panel_url
@@ -99,6 +101,7 @@ class BillingGmailPolicy(GmailPolicy):
         # Invoices are on, only not from Gmail: the sidebar sends the manager to Zoho instead of saying "off".
         self.off_message = messages.GMAIL_OFF if self.mode == 'off' and flags.effective_mode() != 'off' else messages.OFF
         self.test_only = flags.test_only()
+        self.books, self.books_test_only = booking_flags.live(), booking_flags.test_only()
         self.billed = frozenset(flags.sources_allowed()) if self.mode != 'off' else frozenset()
 
     def may_invoice(self, module: str, client_name: str) -> bool:
@@ -147,11 +150,14 @@ class BillingGmailPolicy(GmailPolicy):
     def _invoice_url(self, module: str, record_id: str, client_name: str) -> dict:
         if not self.may_invoice(module, client_name):
             return {}
-        return {'invoice_url': panel_url(module, record_id, origin=ORIGIN)}
+        links = {'invoice_url': panel_url(module, record_id, origin=ORIGIN)}
+        if self.books and (not self.books_test_only or is_test_name(client_name)):
+            links['appointment_url'] = panel_url(module, record_id, origin=ORIGIN, name='booking_panel')
+        return links
 
     def cache_scope(self) -> tuple:
         return ('billing', *self.crm.cache_scope(), self.crm.modules(), self.mode, self.test_only,
-                sorted(self.billed))
+                self.books, self.books_test_only, sorted(self.billed))
 
 
 def invoices_state(policy: BillingGmailPolicy) -> dict:

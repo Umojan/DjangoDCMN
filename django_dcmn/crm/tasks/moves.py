@@ -3,6 +3,7 @@
 import logging
 
 from celery import shared_task
+from django.db import DatabaseError
 
 from orders.zoho_errors import ZohoTransientError
 
@@ -33,7 +34,7 @@ def absorb_phone_lead(self, phone_lead_id: int, order_id: int, deal_id: str) -> 
     """The apostille lead of a call goes into the deal of the paid FBI order the client then placed."""
     try:
         outcome = moves.absorb(phone_lead_id, order_id, deal_id)
-    except (moves.NotYet, ZohoTransientError) as exc:
+    except (moves.NotYet, ZohoTransientError, DatabaseError) as exc:   # the last: this process is ahead of a migration
         if self.request.retries >= CALL_TRIES:
             alert_ops('call_not_absorbed', f'{phone_lead_id}:{order_id}', 'FBI order: the call has its own lead',
                       f'The client of paid FBI order #{order_id} called first (phone lead #{phone_lead_id}), and that '

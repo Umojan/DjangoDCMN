@@ -3,7 +3,8 @@
 `parse` reads only what the app uses. Money is integer cents; a missing amount is 0, a missing text is ''.
 """
 
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 
 
 class SquareError(Exception):
@@ -60,6 +61,14 @@ def _cents(data: dict, name: str) -> int:
     return int((data.get(name) or {}).get('amount') or 0)
 
 
+def address_line(data) -> str:
+    """'1629 K St NW, Suite 300, Washington, DC 20006'"""
+    data = data if isinstance(data, dict) else {}
+    region = ' '.join(filter(None, (_text(data, 'administrative_district_level_1'), _text(data, 'postal_code'))))
+    parts = (_text(data, 'address_line_1'), _text(data, 'address_line_2'), _text(data, 'locality'), region)
+    return ', '.join(part.strip() for part in parts if part.strip())
+
+
 @dataclass(frozen=True)
 class Location:
     id: str
@@ -69,12 +78,14 @@ class Location:
     currency: str
     country: str
     capabilities: tuple[str, ...]
+    address: str = ''
 
     @classmethod
     def parse(cls, data: dict) -> 'Location':
         return cls(id=_text(data, 'id'), name=_text(data, 'name'), status=_text(data, 'status'),
                    timezone=_text(data, 'timezone'), currency=_text(data, 'currency'),
-                   country=_text(data, 'country'), capabilities=tuple(data.get('capabilities') or ()))
+                   country=_text(data, 'country'), capabilities=tuple(data.get('capabilities') or ()),
+                   address=address_line(data.get('address')))
 
 
 @dataclass(frozen=True)
@@ -223,3 +234,132 @@ class SquareRefund:
         """`order_id` is the return order, not the order of the invoice (DESIGN N9)."""
         return cls(id=_text(data, 'id'), payment_id=_text(data, 'payment_id'), order_id=_text(data, 'order_id'),
                    status=_text(data, 'status'), amount_cents=_cents(data, 'amount_money'))
+
+
+# --- Appointments (app `booking`) -------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SquareService:
+    """One bookable variation of a service. `location_ids` empty: every office."""
+
+    id: str
+    version: int
+    name: str
+    minutes: int
+    bookable: bool
+    team_ids: tuple[str, ...]
+    location_ids: tuple[str, ...]
+    absent_ids: tuple[str, ...] = ()
+
+    @classmethod
+    def parse_item(cls, item: dict) -> list['SquareService']:
+        data = item.get('item_data') or {}
+        variations = [entry for entry in data.get('variations') or () if not entry.get('is_deleted')]
+        services = []
+        for entry in variations:
+            details = entry.get('item_variation_data') or {}
+            label = _text(details, 'name')
+            name = _text(data, 'name').strip()
+            if len(variations) > 1 and label and label != 'Regular':
+                name = f'{name}, {label}'
+            everywhere = item.get('present_at_all_locations', True)
+            services.append(cls(
+                id=_text(entry, 'id'), version=int(entry.get('version') or 0), name=name,
+                minutes=int(details.get('service_duration') or 0) // 60000,
+                # The Bookings API refuses a service with a no-show fee: it is booked in the Square app only.
+                bookable=details.get('available_for_booking') is True and not _cents(details, 'no_show_fee'),
+                team_ids=tuple(details.get('team_member_ids') or ()),
+                location_ids=() if everywhere else tuple(item.get('present_at_location_ids') or ('-',)),
+                absent_ids=(*(item.get('absent_at_location_ids') or ()), *(entry.get('absent_at_location_ids') or ()))))
+        return services
+
+
+@dataclass(frozen=True)
+class TeamProfile:
+    id: str
+    name: str
+    bookable: bool
+
+    @classmethod
+    def parse(cls, data: dict) -> 'TeamProfile':
+        return cls(id=_text(data, 'team_member_id'), name=_text(data, 'display_name'),
+                   bookable=data.get('is_bookable') is True)
+
+
+@dataclass(frozen=True)
+class TeamMember:
+    id: str
+    name: str
+    email: str
+    active: bool
+
+    @classmethod
+    def parse(cls, data: dict) -> 'TeamMember':
+        return cls(id=_text(data, 'id'), email=_text(data, 'email_address'), active=_text(data, 'status') == 'ACTIVE',
+                   name=' '.join(filter(None, (_text(data, 'given_name'), _text(data, 'family_name')))))
+
+
+@dataclass(frozen=True)
+class BookingSegment:
+    service_id: str
+    service_version: int
+    team_id: str
+    minutes: int
+
+    @classmethod
+    def parse(cls, data: dict) -> 'BookingSegment':
+        return cls(service_id=_text(data, 'service_variation_id'),
+                   service_version=int(data.get('service_variation_version') or 0),
+                   team_id=_text(data, 'team_member_id'), minutes=int(data.get('duration_minutes') or 0))
+
+
+@dataclass(frozen=True)
+class Availability:
+    """`team_id` is free at `start_at` for this service."""
+
+    start_at: str
+    team_id: str
+    minutes: int
+
+    @classmethod
+    def parse(cls, data: dict) -> 'Availability':
+        segment = BookingSegment.parse((data.get('appointment_segments') or [{}])[0])
+        return cls(start_at=_text(data, 'start_at'), team_id=segment.team_id, minutes=segment.minutes)
+
+
+OUR_REF = re.compile(r'\bAPT-[0-9A-F]{8}\b')
+
+
+@dataclass(frozen=True)
+class SquareBooking:
+    id: str
+    version: int
+    status: str
+    start_at: str
+    location_id: str
+    customer_id: str
+    location_type: str
+    address: str
+    segments: tuple[BookingSegment, ...]
+    created_at: str
+    updated_at: str
+    ref: str = ''   # our number, at the end of the seller note
+    address_fields: dict = field(default_factory=dict, repr=False, compare=False)   # as Square sent it
+    customer_note: str = field(default='', repr=False, compare=False)
+
+    @classmethod
+    def parse(cls, data: dict) -> 'SquareBooking':
+        refs = OUR_REF.findall(_text(data, 'seller_note'))
+        return cls(id=_text(data, 'id'), version=int(data.get('version') or 0), status=_text(data, 'status'),
+                   start_at=_text(data, 'start_at'), location_id=_text(data, 'location_id'),
+                   customer_id=_text(data, 'customer_id'), location_type=_text(data, 'location_type'),
+                   address=address_line(data.get('address')),
+                   segments=tuple(BookingSegment.parse(item) for item in data.get('appointment_segments') or ()),
+                   created_at=_text(data, 'created_at'), updated_at=_text(data, 'updated_at'),
+                   ref=refs[-1] if refs else '', address_fields=dict(data.get('address') or {}),
+                   customer_note=_text(data, 'customer_note'))
+
+    @property
+    def minutes(self) -> int:
+        return sum(segment.minutes for segment in self.segments)

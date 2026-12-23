@@ -1,0 +1,17 @@
+{% autoescape off %}{{ headline }}
+
+{{ day }}
+{{ span }} ({{ length }})
+{{ facts.service }} · {{ kind }}
+{% if told %}Our last email said {{ told }}. That time is off too.
+{% endif %}{{ facts.name }} {{ facts.phone }}
+{% if facts.kind == 'online' %}{{ facts.link|default:"Online, the link is not set yet" }}{% else %}{{ where }}{% endif %}
+{% if facts.staff_note and not canceled %}
+Internal note:
+{{ facts.staff_note }}
+{% endif %}{% if canceled and facts.reason %}
+Reason: {{ facts.reason }}
+{% endif %}
+Zoho: {{ facts.record_url }}
+{{ ref }}{% if facts.by %} · by {{ facts.by }}{% endif %}
+{% endautoescape %}

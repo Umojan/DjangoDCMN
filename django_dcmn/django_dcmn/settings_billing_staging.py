@@ -47,7 +47,7 @@ CACHES['login'] = CACHES['default']
 INSTALLED_APPS = [
     'django.contrib.auth', 'django.contrib.contenttypes', 'django.contrib.sessions', 'django.contrib.messages',
     'django.contrib.admin', 'django.contrib.staticfiles', 'corsheaders', 'rest_framework',
-    'orders', 'reviews', 'quotes', 'crm', 'billing',
+    'orders', 'reviews', 'quotes', 'crm', 'billing', 'booking',
 ]
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
@@ -99,6 +99,9 @@ INVOICES_ZOHO_WRITEBACK = 'on'
 INVOICES_GMAIL_ENABLED = ''
 INVOICES_EMIT_SIGNALS = ''
 INVOICES_NOTIFY_EMAILS = ''
+BOOKINGS_ENABLED = 'on'
+BOOKINGS_TEST_ONLY = 'on'
+BOOKINGS_STAFF_EMAILS = 'on'
 
 # Everything else off, every outside credential blank.
 QUOTE_V3_ENABLED = False

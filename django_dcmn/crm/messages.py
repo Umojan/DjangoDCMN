@@ -36,6 +36,7 @@ LEAVING = 'This lead is being moved to another pipeline. Refresh in a minute and
 NOT_MOVED = 'The {label} lead was not moved: {why}. It is still where it was. Ref {ref}.'
 NOT_MOVED_WHY = {
     'closed': 'somebody closed it meanwhile', 'has_invoice': 'it got a Square invoice meanwhile',
+    'has_appointment': 'it got a Square appointment meanwhile',
     'paid_order': 'it is a paid website order now', 'quote_card': 'its stage was changed meanwhile',
     'source_not_found': 'it was not found in Zoho', 'not_found': 'the card to move it into was not found in Zoho',
     'schema_drift': 'the fields of {name} were changed in Zoho. Vlad has been alerted',

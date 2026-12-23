@@ -12,7 +12,7 @@ import re
 import time
 import uuid
 from collections.abc import Callable, Iterable, Sequence
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Literal
 
 from django.core.cache import cache
@@ -22,8 +22,9 @@ from crm.alerts import alert_ops
 
 from .. import flags
 from . import transport as http
-from .types import (Location, SquareAuth, SquareCircuitOpen, SquareCustomer, SquareInvoice, SquareOrder,
-                    SquarePayment, SquarePermanent, SquareRefund, SquareTransient, SquareUnknown, WriteBlocked)
+from .types import (Availability, Location, SquareAuth, SquareBooking, SquareCircuitOpen, SquareCustomer,
+                    SquareInvoice, SquareOrder, SquarePayment, SquarePermanent, SquareRefund, SquareService,
+                    SquareTransient, SquareUnknown, TeamMember, TeamProfile, WriteBlocked)
 
 logger = logging.getLogger(__name__)
 
@@ -31,9 +32,11 @@ Purpose = Literal['read', 'write', 'ops']
 
 READS = frozenset({'token_status', 'list_locations', 'search_customers', 'get_customer', 'calculate_order',
                    'get_order', 'batch_orders', 'search_orders', 'get_invoice', 'search_invoices', 'get_payment',
-                   'get_refund', 'list_refunds'})
+                   'get_refund', 'list_refunds', 'booking_profile', 'list_services', 'list_team_profiles',
+                   'get_team_member', 'search_availability', 'get_booking', 'list_bookings'})
 WRITES = frozenset({'create_customer', 'update_customer', 'create_order', 'cancel_order', 'create_invoice',
-                    'publish_invoice', 'cancel_invoice', 'delete_invoice'})
+                    'publish_invoice', 'cancel_invoice', 'delete_invoice', 'create_booking', 'update_booking',
+                    'cancel_booking'})
 OPS = frozenset({'list_subscriptions', 'create_subscription', 'update_subscription', 'test_subscription'})
 SAFE_TO_REPEAT = READS | {'list_subscriptions'}
 ALLOWED = {'read': READS, 'write': READS | WRITES, 'ops': READS | OPS}
@@ -51,7 +54,7 @@ AUTH_FAILED_KEY = 'billing:square:auth_failed'
 AUTH_FAILED_S = 600
 
 MAX_PAGES = 50
-PAGE = {'customers': 100, 'orders': 500, 'invoices': 200}
+PAGE = {'customers': 100, 'orders': 500, 'invoices': 200, 'services': 100, 'team': 100, 'bookings': 100}
 BATCH = 100
 _ID_RE = re.compile(r'[A-Za-z0-9_:-]{1,255}')
 
@@ -298,6 +301,80 @@ class SquareClient:
                           params={'location_id': location_id, 'limit': limit, 'sort_order': 'DESC'})
         return _parse_all(SquareRefund, 'list_refunds', _items(body, 'refunds'))
 
+    # Appointments (app `booking`)
+
+    def booking_profile(self) -> dict:
+        """`support_seller_level_writes`: the plan of the account lets an app book."""
+        return _object('booking_profile', self._call('booking_profile', 'GET', '/v2/bookings/business-booking-profile'),
+                       'business_booking_profile')
+
+    def list_services(self) -> list[SquareService]:
+        def page(cursor: str) -> dict:
+            return self._call('list_services', 'POST', '/v2/catalog/search-catalog-items', json={
+                'product_types': ['APPOINTMENTS_SERVICE'], 'limit': PAGE['services']}
+                | ({'cursor': cursor} if cursor else {}))
+
+        try:
+            return [service for item in paginate(page, 'items') for service in SquareService.parse_item(item)]
+        except (AttributeError, TypeError, ValueError):
+            raise SquareUnknown('bad_body', op='list_services') from None
+
+    def list_team_profiles(self) -> list[TeamProfile]:
+        def page(cursor: str) -> dict:
+            return self._call('list_team_profiles', 'GET', '/v2/bookings/team-member-booking-profiles',
+                              params={'limit': PAGE['team']} | ({'cursor': cursor} if cursor else {}))
+
+        return _parse_all(TeamProfile, 'list_team_profiles', paginate(page, 'team_member_booking_profiles'))
+
+    def get_team_member(self, team_id: str) -> TeamMember | None:
+        return self._find('get_team_member', f'/v2/team-members/{_id(team_id)}', 'team_member', TeamMember)
+
+    def search_availability(self, *, service_id: str, location_id: str, start: datetime, end: datetime,
+                            team_id: str = '') -> list[Availability]:
+        """One free person per time; with `team_id` the times of that person. The range is 1 to 31 days."""
+        segment = {'service_variation_id': service_id}
+        if team_id:
+            segment['team_member_id_filter'] = {'any': [team_id]}
+        body = self._call('search_availability', 'POST', '/v2/bookings/availability/search', json={'query': {'filter': {
+            'start_at_range': {'start_at': _utc(start), 'end_at': _utc(end)}, 'location_id': location_id,
+            'segment_filters': [segment]}}})
+        return _parse_all(Availability, 'search_availability', _items(body, 'availabilities'))
+
+    def search_around(self, booking_id: str, *, start: datetime, end: datetime) -> list[Availability]:
+        """Free times for the same appointment, as if it was not in the calendar."""
+        body = self._call('search_availability', 'POST', '/v2/bookings/availability/search', json={'query': {'filter': {
+            'start_at_range': {'start_at': _utc(start), 'end_at': _utc(end)}, 'booking_id': booking_id}}})
+        return _parse_all(Availability, 'search_availability', _items(body, 'availabilities'))
+
+    def get_booking(self, booking_id: str) -> SquareBooking | None:
+        return self._find('get_booking', f'/v2/bookings/{_id(booking_id)}', 'booking', SquareBooking)
+
+    def list_bookings(self, *, start: datetime, end: datetime, team_id: str = '', customer_id: str = ''
+                      ) -> list[SquareBooking]:
+        """Those that start in the range, at most 31 days, also the canceled ones."""
+        given = {'team_member_id': team_id, 'customer_id': customer_id, 'start_at_min': _utc(start),
+                 'start_at_max': _utc(end), 'limit': PAGE['bookings']}
+        filters = {name: value for name, value in given.items() if value}
+
+        def page(cursor: str) -> dict:
+            return self._call('list_bookings', 'GET', '/v2/bookings', params=filters | (
+                {'cursor': cursor} if cursor else {}))
+
+        return _parse_all(SquareBooking, 'list_bookings', paginate(page, 'bookings'))
+
+    def create_booking(self, body: dict) -> SquareBooking:   # key inside the body
+        return _parse(SquareBooking, 'create_booking', self._call(
+            'create_booking', 'POST', '/v2/bookings', json=body), 'booking')
+
+    def update_booking(self, booking_id: str, body: dict) -> SquareBooking:   # version inside
+        return _parse(SquareBooking, 'update_booking', self._call(
+            'update_booking', 'PUT', f'/v2/bookings/{_id(booking_id)}', json=body), 'booking')
+
+    def cancel_booking(self, booking_id: str, *, version: int, key: str) -> SquareBooking:
+        return _parse(SquareBooking, 'cancel_booking', self._call(
+            'cancel_booking', 'POST', f'/v2/bookings/{_id(booking_id)}/cancel',
+            json={'idempotency_key': key, 'booking_version': version}), 'booking')
+
     # Webhook subscriptions
 
     def list_subscriptions(self) -> list[dict]:   # ops; signature_key removed
@@ -336,6 +413,10 @@ def _until(page: Iterable[SquareInvoice], stop_before: datetime | None):
         if changed and changed < stop_before:
             return
         yield invoice
+
+
+def _utc(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
 def _id(value: str) -> str:

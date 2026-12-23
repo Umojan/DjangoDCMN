@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from crm import zoho
 from crm.schema import GuardResult
-from crm.schema_spec import SQUARE_CONTACT_FIELDS, SQUARE_FIELDS
+from crm.schema_spec import APPOINTMENT_FIELDS, SQUARE_CONTACT_FIELDS
 from quotes.models import GAQL_MODULE
 
 from .zoho_port import CONTACTS_MODULE
@@ -124,7 +124,8 @@ class DemoCrm:
 
 def guard(module: str, payload: dict, blocking) -> GuardResult:
     """`crm.schema.guard` against the spec instead of live metadata: there is no Zoho to read it from."""
-    specs = {spec.api_name: spec for spec in (SQUARE_CONTACT_FIELDS if module == CONTACTS_MODULE else SQUARE_FIELDS)}
+    specs = {spec.api_name: spec for spec in (*SQUARE_CONTACT_FIELDS, *APPOINTMENT_FIELDS)
+             if module == CONTACTS_MODULE or spec.api_name != 'Square_Customer_ID'}
     result = GuardResult(payload={})
     for name, value in payload.items():
         spec = specs.get(name)

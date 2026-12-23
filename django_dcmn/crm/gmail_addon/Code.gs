@@ -2,6 +2,7 @@ const API_ROOT = 'https://api.dcmobilenotary.net/api/crm/v1/';
 const BILLING_API_ROOT = 'https://api.dcmobilenotary.net/api/billing/v1/';
 const PANEL_ROOT = 'https://api.dcmobilenotary.net/crm/panel/';
 const BILLING_PANEL_ROOT = 'https://api.dcmobilenotary.net/billing/panel/';
+const BOOKING_PANEL_ROOT = 'https://api.dcmobilenotary.net/booking/panel/';
 const ZOHO_ROOT = 'https://crm.zoho.com/crm/';
 
 function onHomepage() {
@@ -55,7 +56,7 @@ function createClient(event) {
   const section = CardService.newCardSection().setHeader('Zoho contact')
     .addWidget(paragraph_(answer.created ? 'The contact is created.' : 'This contact is already in Zoho.'));
   addContact_(section, answer.contact);
-  addDirectInvoice_(section, {invoice_url: answer.invoice_url});
+  addDirectInvoice_(section, answer);
   return CardService.newActionResponseBuilder()
     .setNavigation(CardService.newNavigation().popToRoot().updateCard(newCard_().addSection(section).build())).build();
 }
@@ -299,14 +300,13 @@ function contextCard_(answer, state, senderName) {
       card.addSection(direct);
     }
   }
-  const square = CardService.newCardSection().setHeader('Square');
   const hasInvoice = [selected, ...matching].some(item => item && allowedLink_(item.invoice_url, BILLING_PANEL_ROOT));
   if (invoices.message && (!hasInvoice || invoices.pause_reason)) {
+    const square = CardService.newCardSection().setHeader('Square');
     square.addWidget(paragraph_(invoices.message));
+    card.addSection(square);
   }
-  // Text, not a disabled button: Google refuses a card whose button has no action.
-  square.addWidget(paragraph_('Book appointment: not available from Gmail yet.'));
-  return card.addSection(square).build();
+  return card.build();
 }
 
 function addContact_(section, contact) {
@@ -320,6 +320,9 @@ function addContact_(section, contact) {
 function addDirectInvoice_(section, contact) {
   if (allowedLink_(contact.invoice_url, BILLING_PANEL_ROOT)) {
     section.addWidget(invoiceButton_('Invoice without an order', contact.invoice_url));
+  }
+  if (allowedLink_(contact.appointment_url, BOOKING_PANEL_ROOT)) {
+    section.addWidget(invoiceButton_('Appointment without an order', contact.appointment_url));
   }
 }
 
@@ -379,6 +382,7 @@ function addRecord_(section, record) {
   const buttons = CardService.newButtonSet();
   const hasLink = allowedLink_(record.record_url, ZOHO_ROOT);
   const hasInvoice = allowedLink_(record.invoice_url, BILLING_PANEL_ROOT);
+  const hasAppointment = allowedLink_(record.appointment_url, BOOKING_PANEL_ROOT);
   if (hasLink) {
     buttons.addButton(zohoButton_('Open in Zoho', record.record_url));
   }
@@ -390,7 +394,10 @@ function addRecord_(section, record) {
   if (hasInvoice) {
     buttons.addButton(invoiceButton_('Create invoice', record.invoice_url));
   }
-  if (hasLink || record.actionable || hasInvoice) {
+  if (hasAppointment) {
+    buttons.addButton(invoiceButton_('Book appointment', record.appointment_url));
+  }
+  if (hasLink || record.actionable || hasInvoice || hasAppointment) {
     section.addWidget(buttons);
   }
 }

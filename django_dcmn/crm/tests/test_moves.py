@@ -12,6 +12,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from billing.models import OrderAccount
+from booking.models import Appointment
 from crm import engine, messages, moves, schema, sources, zoho
 from crm.api_views import source_lines
 from crm.intake import start_intake
@@ -663,6 +664,20 @@ class WaitingMoveTests(MoveCase):
 
         self.assertEqual((self.crm.deleted, len(mail.outbox)), ([], 1))
         self.assertIn('closed the old card meanwhile', mail.outbox[0].body)
+
+    def test_a_lead_that_got_an_appointment_meanwhile_is_kept(self):
+        quote, old = self.quote_lead()
+        self.crm.fail[('DELETE', FINGERPRINT)] += [DOWN] * 40
+        self.move(FINGERPRINT, old.target_record_id, 'apostille')
+        account = OrderAccount.objects.create(module=FINGERPRINT, record_id=old.target_record_id)
+        Appointment.objects.create(environment='fake', stage='booked', square_status='ACCEPTED', kind='office',
+                                   account=account, start_at=timezone.now() + timedelta(days=2), minutes=60)
+        self.crm.fail.clear()
+
+        self.reconcile()
+
+        self.assertEqual((self.crm.deleted, len(mail.outbox)), ([], 1))
+        self.assertIn('an appointment was booked on the old card meanwhile', mail.outbox[0].body)
 
     def test_a_stage_changed_after_the_copy_is_in_the_note(self):
         quote, old = self.quote_lead()

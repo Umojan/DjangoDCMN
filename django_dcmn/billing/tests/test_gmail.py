@@ -123,6 +123,15 @@ class ContextTests(GmailCase):
         self.assertFalse(self.zoho_writes())
         self.assertFalse(EngineRequest.objects.exists())
 
+    @override_settings(BOOKINGS_ENABLED='on', BOOKINGS_TEST_ONLY='on')
+    def test_the_link_to_book_an_appointment(self):
+        real = self.order()
+        test = self.order(GAQL_MODULE, Client_Name='ZZ TEST Jane')
+        rows = {row['id']: row for row in self.context(orders=True)['records']}
+        self.assertNotIn('appointment_url', rows[real['id']])
+        self.assertEqual(rows[test['id']]['appointment_url'], url_of(GAQL_MODULE, test['id'], origin='gmail').replace(
+            reverse('billing_panel'), reverse('booking_panel')))
+
     def test_a_test_client_gets_both_actions_in_engine_modules_only(self):
         self.order(GAQL_MODULE, Client_Name='ZZ TEST Jane')
         self.order(Client_Name='ZZ TEST Jane')
@@ -537,3 +546,6 @@ class PolicyTests(GmailCase):
         self.assertIn(f"const BILLING_PANEL_ROOT = '{panel}';", code)
         self.assertIn(api, manifest['urlFetchWhitelist'])
         self.assertIn(panel, manifest['addOns']['common']['openLinkUrlPrefixes'])
+        appointments = API_HOST + reverse('booking_panel')
+        self.assertIn(f"const BOOKING_PANEL_ROOT = '{appointments}';", code)
+        self.assertIn(appointments, manifest['addOns']['common']['openLinkUrlPrefixes'])

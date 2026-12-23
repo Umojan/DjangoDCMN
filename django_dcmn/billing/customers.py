@@ -422,11 +422,11 @@ def _has_primary(party: str) -> bool:
 
 def _link(invoice: Invoice, customer_id: str, *, origin: str) -> None:
     """A permanent link of the party of this invoice; primary when it is the first one."""
-    _save_link(invoice.party_key, invoice.zoho_contact_id, customer_id, origin=origin,
+    save_link(invoice.party_key, invoice.zoho_contact_id, customer_id, origin=origin,
                match=invoice.email_hash or invoice.phone_hash, created_by=_ids(invoice.confirmed_by))
 
 
-def _save_link(party: str, contact_id: str, customer_id: str, *, origin: str, match: str = '',
+def save_link(party: str, contact_id: str, customer_id: str, *, origin: str, match: str = '',
                created_by: dict | None = None) -> None:
     for primary in (not _has_primary(party), False):   # False: another primary was saved meanwhile
         try:

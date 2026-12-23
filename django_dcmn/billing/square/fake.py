@@ -36,7 +36,7 @@ DEFAULT_LOCATION = 'L_DC'
 EVENT_TYPES = frozenset({
     'invoice.created', 'invoice.published', 'invoice.updated', 'invoice.payment_made',
     'invoice.scheduled_charge_failed', 'invoice.canceled', 'invoice.refunded', 'invoice.deleted', 'refund.created',
-    'refund.updated', 'customer.created', 'customer.deleted'})
+    'refund.updated', 'customer.created', 'customer.deleted', 'booking.created', 'booking.updated'})
 OPEN = ('SCHEDULED', 'UNPAID', 'PARTIALLY_PAID')
 METHODS = ('card', 'square_gift_card', 'bank_account', 'buy_now_pay_later', 'cash_app_pay')
 EMAIL_RE = re.compile(r'[^@\s]+@[^@\s]+\.[^@\s]+')
@@ -75,13 +75,30 @@ def empty_state() -> dict:
         return {'id': location_id, 'name': name, 'status': status, 'timezone': 'America/New_York',
                 'currency': 'USD', 'country': 'US', 'language_code': 'en-US', 'merchant_id': MERCHANT_ID,
                 'business_name': 'DC Mobile Notary', 'type': 'PHYSICAL', 'created_at': '2024-01-02T15:00:00.000Z',
-                'capabilities': ['CREDIT_CARD_PROCESSING', 'AUTOMATIC_TRANSFERS']}
+                'capabilities': ['CREDIT_CARD_PROCESSING', 'AUTOMATIC_TRANSFERS'],
+                'address': {'address_line_1': '1629 K St NW', 'address_line_2': 'Suite 300', 'locality': 'Washington',
+                            'administrative_district_level_1': 'DC', 'postal_code': '20006', 'country': 'US'}}
+
+    def service(service_id: str, name: str, minutes: int, team: list[str], bookable: bool = True) -> dict:
+        return {'type': 'ITEM', 'id': f'item_{service_id}', 'present_at_all_locations': True, 'item_data': {
+            'name': name, 'product_type': 'APPOINTMENTS_SERVICE', 'variations': [{
+                'type': 'ITEM_VARIATION', 'id': service_id, 'version': 1700000000001, 'item_variation_data': {
+                    'name': 'Regular', 'service_duration': minutes * 60000, 'available_for_booking': bookable,
+                    'team_member_ids': team}}]}}
 
     locations = [location(DEFAULT_LOCATION, 'Washington DC'), location('L_VA', 'Virginia'),
                  location('L_OLD', 'Old office', 'INACTIVE')]
     return {'counters': {}, 'locations': {item['id']: item for item in locations}, 'customers': {}, 'orders': {},
             'invoices': {}, 'payments': {}, 'refunds': {}, 'subscriptions': {}, 'keys': {}, 'events': [],
-            'faults': []}
+            # What Square may do and its docs do not say: {'address': 'ask'|'lose', 'only_bookable': True}
+            'quirks': {}, 'faults': [], 'bookings': {}, 'services': [
+                service('SVC_NOTARY', 'Notary services', 60, ['TM_ANN', 'TM_BOB']),
+                service('SVC_FINGER', 'Fingerprinting services', 30, ['TM_ANN', 'TM_BOB', 'TM_CAT']),
+                service('SVC_RON', 'Remote Online Notarization (1 document)', 30, ['TM_CAT']),
+                service('SVC_FEE', 'Shipping fee', 30, [], bookable=False)],
+            'team': {'TM_ANN': {'name': 'Ann', 'email': 'ann@staff.example', 'bookable': True},
+                     'TM_BOB': {'name': 'Bob', 'email': 'bob@staff.example', 'bookable': True},
+                     'TM_CAT': {'name': 'Cat', 'email': '', 'bookable': False}}}
 
 
 class DictStore:
@@ -101,7 +118,7 @@ class CacheStore:
     """Staging: the web process and the next requests see one Square."""
 
     def load(self) -> dict:
-        return cache.get(CACHE_KEY) or empty_state()
+        return empty_state() | (cache.get(CACHE_KEY) or {})   # an older state gets the keys that came later
 
     def save(self, state: dict) -> None:
         cache.set(CACHE_KEY, state, None)
@@ -149,6 +166,10 @@ def _limit(data: dict, field: str, longest: int, shortest: int = 0) -> None:
 
 def _public(data: dict) -> dict:
     return copy.deepcopy({name: value for name, value in data.items() if not name.startswith('_')})
+
+
+def _utc_text(moment: datetime) -> str:
+    return moment.astimezone(dt_timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
 def _digits(phone: str) -> str:
@@ -373,6 +394,183 @@ class FakeTransport:
                          else customer.get(field) == value for field, value in wanted.items())]
         items, cursor = _page(found, json.get('limit'), json.get('cursor'), default=100, most=100)
         return _answer('customers', [_public(item) for item in items], cursor)
+
+    # --- Appointments ----------------------------------------------------------------------------
+
+    def _booking_profile(self, json: dict, params: dict) -> dict:
+        return {'business_booking_profile': {'seller_id': MERCHANT_ID, 'booking_enabled': True,
+                                             'support_seller_level_writes': True}}
+
+    def _list_services(self, json: dict, params: dict) -> dict:
+        if json.get('product_types') != ['APPOINTMENTS_SERVICE']:
+            raise Refused(400, 'BAD_REQUEST', 'product_types')
+        return _answer('items', copy.deepcopy(self._state['services']))
+
+    def _list_team_profiles(self, json: dict, params: dict) -> dict:
+        return _answer('team_member_booking_profiles', [
+            {'team_member_id': team_id, 'display_name': item['name'], 'is_bookable': item['bookable']}
+            for team_id, item in self._state['team'].items()])
+
+    def _get_team_member(self, team_id: str, json: dict, params: dict) -> dict:
+        item = self._get('team', team_id)
+        return {'team_member': {'id': team_id, 'given_name': item['name'], 'status': 'ACTIVE',
+                                **({'email_address': item['email']} if item['email'] else {})}}
+
+    def _service(self, service_id: str, field: str) -> dict:
+        found = [item['item_data']['variations'][0] for item in self._state['services']
+                 if item['item_data']['variations'][0]['id'] == service_id]
+        if not found:
+            raise Refused(400, 'NOT_FOUND', field)
+        return found[0]
+
+    def _busy(self, team_id: str, start: datetime, minutes: int, away: str = '') -> bool:
+        end = start + timedelta(minutes=minutes)
+        for booking in self._state['bookings'].values():
+            if booking['status'] in ('ACCEPTED', 'PENDING') and booking['id'] != away:
+                begin = datetime.fromisoformat(booking['start_at'])
+                for segment in booking['appointment_segments']:
+                    finish = begin + timedelta(minutes=segment['duration_minutes'])
+                    if segment['team_member_id'] == team_id and begin < end and start < finish:
+                        return True
+                    begin = finish
+        return False
+
+    def _search_availability(self, json: dict, params: dict) -> dict:
+        """Monday to Friday, 9:00 to 17:00 in New York, every half hour."""
+        given = json.get('query', {}).get('filter', {})
+        begin, end = (datetime.fromisoformat(given['start_at_range'][name]) for name in ('start_at', 'end_at'))
+        if not timedelta(days=1) <= end - begin <= timedelta(days=31):
+            raise Refused(400, 'BAD_REQUEST', 'query.filter.start_at_range')
+        booking = self._get('bookings', given['booking_id']) if given.get('booking_id') else None
+        if booking is not None:   # the same appointment again, and it is not in its own way
+            given = given | {'location_id': booking['location_id'], 'segment_filters': [
+                {'service_variation_id': booking['appointment_segments'][0]['service_variation_id'],
+                 'team_member_id_filter': {'any': [booking['appointment_segments'][0]['team_member_id']]}}]}
+        if given.get('location_id') not in self._state['locations']:
+            raise Refused(400, 'BAD_REQUEST', 'query.filter.location_id')
+        segment = given['segment_filters'][0]
+        service = self._service(segment['service_variation_id'], 'query.filter.segment_filters')
+        details = service['item_variation_data']
+        wanted = segment.get('team_member_id_filter', {}).get('any') or details['team_member_ids']
+        if booking is None and not set(wanted) & set(details['team_member_ids']):   # measured on the live account
+            raise Refused(400, 'BAD_REQUEST', 'query.filter.segment_filters[0].team_member_id_filter')
+        minutes, zone, found = details['service_duration'] // 60000, ZoneInfo('America/New_York'), []
+        minutes = booking['appointment_segments'][0]['duration_minutes'] if booking is not None else minutes
+        away = booking['id'] if booking is not None else ''
+        moment = begin.astimezone(zone).replace(minute=0, second=0, microsecond=0)
+        while moment < end:
+            open_hours = moment.weekday() < 5 and moment.hour >= 9 and (
+                moment + timedelta(minutes=minutes)) <= moment.replace(hour=17, minute=0)
+            if open_hours and moment >= max(begin, self.now()):
+                free = next((team_id for team_id in wanted if team_id in details['team_member_ids']
+                             and not self._busy(team_id, moment, minutes, away)), None)
+                if free:
+                    found.append({'start_at': _utc_text(moment), 'location_id': given['location_id'],
+                                  'appointment_segments': [{
+                                      'duration_minutes': minutes, 'service_variation_id': service['id'],
+                                      'service_variation_version': service['version'], 'team_member_id': free}]})
+            moment += timedelta(minutes=30)
+        return _answer('availabilities', found)
+
+    def _check_segments(self, segments) -> list[dict]:
+        if not segments:
+            raise Refused(400, 'MISSING_REQUIRED_PARAMETER', 'booking.appointment_segments')
+        for segment in segments:
+            service = self._service(segment.get('service_variation_id'), 'service_variation_id')
+            if segment.get('service_variation_version') != service['version']:
+                raise Refused(400, 'BAD_REQUEST', 'service_variation_version')
+            if segment.get('team_member_id') not in self._state['team']:
+                raise Refused(400, 'BAD_REQUEST', 'team_member_id')
+            person = self._state['team'][segment['team_member_id']]
+            if self._state['quirks'].get('only_bookable') and not person['bookable']:
+                raise Refused(400, 'BAD_REQUEST', 'base')
+        return [{'duration_minutes': self._service(segment['service_variation_id'], '')['item_variation_data'][
+            'service_duration'] // 60000, 'any_team_member': False, 'intermission_minutes': 0, **segment}
+            for segment in segments]
+
+    def _create_booking(self, json: dict, params: dict) -> dict:
+        data = json.get('booking') or {}
+
+        def work() -> dict:
+            customer = self._state['customers'].get(data.get('customer_id'))
+            if customer is None:
+                raise Refused(400, 'BAD_REQUEST', 'customer_id')
+            if not customer.get('phone_number'):
+                raise Refused(400, 'BAD_REQUEST', 'phone')
+            if data.get('location_id') not in self._state['locations']:
+                raise Refused(400, 'BAD_REQUEST', 'location_id')
+            if data.get('location_type') not in ('BUSINESS_LOCATION', 'CUSTOMER_LOCATION'):
+                raise Refused(400, 'BAD_REQUEST', 'location_type')
+            if data['location_type'] == 'CUSTOMER_LOCATION' and not (data.get('address') or {}).get('address_line_1'):
+                raise Refused(400, 'BAD_REQUEST', 'address')
+            for name in ('customer_note', 'seller_note'):
+                _limit(data, name, 4096)
+            return {'booking': _public(self._new_booking(data, source='API'))}
+
+        return self._once(json.get('idempotency_key'), 255, 'create_booking', json, work)
+
+    def _new_booking(self, data: dict, *, source: str) -> dict:
+        now = self._stamp()
+        booking = {'id': self._new_id('bkg'), 'version': 0, 'status': 'ACCEPTED', 'created_at': now, 'updated_at': now,
+                   'all_day': False, 'source': source, **copy.deepcopy(data),
+                   'appointment_segments': self._check_segments(data.get('appointment_segments'))}
+        self._state['bookings'][booking['id']] = booking
+        self._event('booking.created', 'booking', booking)
+        return booking
+
+    def _get_booking(self, booking_id: str, json: dict, params: dict) -> dict:
+        return {'booking': _public(self._get('bookings', booking_id))}
+
+    def _list_bookings(self, json: dict, params: dict) -> dict:
+        begin, end = (datetime.fromisoformat(params[name]) for name in ('start_at_min', 'start_at_max'))
+        if not timedelta() < end - begin <= timedelta(days=31):
+            raise Refused(400, 'BAD_REQUEST', 'start_at_max')
+        found = [item for item in self._state['bookings'].values()
+                 if begin <= datetime.fromisoformat(item['start_at']) <= end
+                 and params.get('customer_id') in (None, item['customer_id'])
+                 and params.get('team_member_id') in (None, *(segment['team_member_id']
+                                                              for segment in item['appointment_segments']))]
+        items, cursor = _page(found, params.get('limit'), params.get('cursor'), default=100, most=100)
+        return _answer('bookings', [_public(item) for item in items], cursor)
+
+    def _change_booking(self, booking: dict, **changes) -> dict:
+        booking.update(changes)
+        self._touch(booking)
+        self._event('booking.updated', 'booking', booking)
+        return {'booking': _public(booking)}
+
+    def _update_booking(self, booking_id: str, json: dict, params: dict) -> dict:
+        booking, change = self._get('bookings', booking_id), dict(json.get('booking') or {})
+
+        def work() -> dict:
+            if change.pop('version', booking['version']) != booking['version']:
+                raise Refused(409, 'CONFLICT', 'version')
+            if booking['status'] not in ('ACCEPTED', 'PENDING'):
+                raise Refused(400, 'BAD_REQUEST', 'status')
+            if set(change) - {'start_at', 'appointment_segments', 'customer_note', 'seller_note', 'address'} \
+                    or change.get('address', booking.get('address')) != booking.get('address'):
+                raise Refused(400, 'BAD_REQUEST', 'booking')
+            if self._state['quirks'].get('address') == 'ask' and booking.get('address') and 'address' not in change:
+                raise Refused(400, 'BAD_REQUEST', 'address1')
+            if self._state['quirks'].get('address') == 'lose' and booking.get('address'):
+                change['address'] = {}
+            if 'appointment_segments' in change:
+                change['appointment_segments'] = self._check_segments(change['appointment_segments'])
+            return self._change_booking(booking, **change)
+
+        return self._once(json.get('idempotency_key'), 255, 'update_booking', json | {'id': booking_id}, work)
+
+    def _cancel_booking(self, booking_id: str, json: dict, params: dict) -> dict:
+        booking = self._get('bookings', booking_id)
+
+        def work() -> dict:
+            if json.get('booking_version') != booking['version']:
+                raise Refused(409, 'CONFLICT', 'booking_version')
+            if booking['status'] != 'ACCEPTED':
+                raise Refused(400, 'BAD_REQUEST', 'base')
+            return self._change_booking(booking, status='CANCELLED_BY_SELLER')
+
+        return self._once(json.get('idempotency_key'), 255, 'cancel_booking', json | {'id': booking_id}, work)
 
     # --- Orders ----------------------------------------------------------------------------------
 
@@ -884,6 +1082,34 @@ class FakeTransport:
         self._event('refund.updated', 'refund', refund)
         self._invoice_event(invoice, 'invoice.refunded', 'invoice.updated')
 
+    def book_by_hand(self, customer_id: str, start: datetime, *, team_id: str = 'TM_ANN', minutes: int = 60,
+                     service_id: str = 'SVC_NOTARY', **fields) -> str:
+        """The staff books in the Square app."""
+        with self._world():
+            version = self._service(service_id, '')['version']
+            return self._new_booking({
+                'customer_id': customer_id, 'location_id': DEFAULT_LOCATION, 'location_type': 'BUSINESS_LOCATION',
+                'start_at': _utc_text(start), 'appointment_segments': [{
+                    'service_variation_id': service_id, 'service_variation_version': version,
+                    'team_member_id': team_id, 'duration_minutes': minutes}], **fields},
+                source='FIRST_PARTY_MERCHANT')['id']
+
+    def change_by_hand(self, booking_id: str, *, start: datetime | None = None, status: str = '', team_id: str = '',
+                       address: dict | None = None, minutes: int = 0) -> None:
+        """The staff changes it in the Square app."""
+        with self._world():
+            booking = self._get('bookings', booking_id)
+            changes = {'start_at': _utc_text(start) if start else '', 'status': status, 'address': address}
+            if team_id or minutes:
+                new = {'team_member_id': team_id, 'duration_minutes': minutes}
+                changes['appointment_segments'] = [segment | {name: value for name, value in new.items() if value}
+                                                   for segment in booking['appointment_segments']]
+            self._change_booking(booking, **{name: value for name, value in changes.items() if value})
+
+    def set_quirk(self, name: str, value) -> None:
+        with self._world() as state:
+            state['quirks'][name] = value
+
     def make_customer(self, **fields) -> str:
         """A profile made by hand; its fields are Square's names."""
         with self._world():
@@ -1034,6 +1260,16 @@ ROUTES = (
     ('POST', '/v2/customers', '_create_customer', True),
     ('GET', f'/v2/customers/{ID}', '_get_customer', False),
     ('PUT', f'/v2/customers/{ID}', '_update_customer', True),
+    ('GET', '/v2/bookings/business-booking-profile', '_booking_profile', False),
+    ('GET', '/v2/bookings/team-member-booking-profiles', '_list_team_profiles', False),
+    ('POST', '/v2/bookings/availability/search', '_search_availability', False),
+    ('POST', '/v2/catalog/search-catalog-items', '_list_services', False),
+    ('GET', f'/v2/team-members/{ID}', '_get_team_member', False),
+    ('GET', '/v2/bookings', '_list_bookings', False),
+    ('POST', '/v2/bookings', '_create_booking', True),
+    ('GET', f'/v2/bookings/{ID}', '_get_booking', False),
+    ('PUT', f'/v2/bookings/{ID}', '_update_booking', True),
+    ('POST', f'/v2/bookings/{ID}/cancel', '_cancel_booking', True),
     ('POST', '/v2/orders/calculate', '_calculate_order', False),
     ('POST', '/v2/orders/search', '_search_orders', False),
     ('POST', '/v2/orders/batch-retrieve', '_batch_orders', False),

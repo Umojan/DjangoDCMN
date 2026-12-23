@@ -1,0 +1,17 @@
+<div class="pager">
+    <button type="button" data-day="{{ earlier }}"{% if not earlier %} disabled{% endif %}>Earlier</button>
+    <b>{{ range }}</b>
+    <button type="button" data-day="{{ later }}"{% if not later %} disabled{% endif %}>Later</button>
+</div>
+{% if text %}<p class="muted" style="margin:14px 0 0">{{ text }}</p>{% endif %}
+{% if days %}
+<div class="tabs">{% for day in days %}<button type="button" data-tab="{{ forloop.counter }}" aria-pressed="false"><b>{{ day.short }}</b><small>{{ day.date }}</small></button>{% endfor %}</div>
+<div class="days">
+    {% for day in days %}
+    <div role="group" aria-label="{{ day.day }}" data-day-times="{{ forloop.counter }}" hidden>
+        <h3>{{ day.day }}</h3>
+        <div class="times">{% for time in day.times %}<label class="time"><input type="radio" name="slot" value="{{ time.value }}" data-text="{{ day.day }}, {{ time.clock }}" data-who="{{ time.team }}"{% if time.value == chosen %} checked{% endif %}>{{ time.clock }}<small>{{ time.team }}</small></label>{% endfor %}</div>
+    </div>
+    {% endfor %}
+</div>
+{% endif %}

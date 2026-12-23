@@ -123,7 +123,7 @@
 <header class="card">
     <div class="head">
         <div>
-            <h1>{{ source.name|default:"Client" }} <span class="badges"><span class="badge">Invoice</span>{% for word in badges %}<span class="badge state {{ word }}">{{ word }}</span>{% endfor %}</span></h1>
+            <h1>{{ source.name|default:"Client" }} <span class="badges"><span class="badge">{{ badge|default:"Invoice" }}</span>{% for word in badges %}<span class="badge state {{ word }}">{{ word }}</span>{% endfor %}</span></h1>
             <p class="contact muted">{{ source.email }}{% if source.email and source.phone %} · {% endif %}{{ source.phone }}{% if not source.email and not source.phone %}No email or phone in Zoho{% endif %}</p>
         </div>
         <a class="tap" href="{{ source.url }}" target="_blank" rel="noopener noreferrer">{{ source.title|default:"Zoho record" }}&nbsp;↗</a>
@@ -137,7 +137,7 @@
 </header>
 {% if step %}
 <ol class="steps">
-    <li{% if step == 1 %} aria-current="step"{% else %} class="past"{% endif %}>Invoice</li>
+    <li{% if step == 1 %} aria-current="step"{% else %} class="past"{% endif %}>{{ first_step|default:"Invoice" }}</li>
     <li{% if step == 2 %} aria-current="step"{% elif step > 2 %} class="past"{% endif %}>Review</li>
     <li{% if step == 3 %} aria-current="step"{% endif %}>Done</li>
 </ol>

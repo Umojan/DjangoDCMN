@@ -455,3 +455,22 @@ CELERY_BEAT_SCHEDULE.update({
         'schedule': crontab(hour=3, minute=50),
     },
 })
+
+
+# ====== BOOKING ======
+# Square appointments (`booking`), on top of `billing`: the same token, offices, logins and webhook. Set on both services.
+INSTALLED_APPS += ['booking']
+BOOKINGS_ENABLED = config('BOOKINGS_ENABLED', default='')                               # only 1|true|yes|on mean on
+BOOKINGS_TEST_ONLY = config('BOOKINGS_TEST_ONLY', default='')                           # only 0|false|no|off mean off
+BOOKINGS_STAFF_EMAILS = config('BOOKINGS_STAFF_EMAILS', default='')                     # empty = on
+
+CELERY_BEAT_SCHEDULE.update({
+    'booking-tick-every-minute': {
+        'task': 'booking.tasks.tick',
+        'schedule': 60.0,
+    },
+    'booking-purge-daily': {
+        'task': 'booking.tasks.purge',
+        'schedule': crontab(hour=3, minute=55),
+    },
+})

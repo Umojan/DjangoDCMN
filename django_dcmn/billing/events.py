@@ -40,6 +40,7 @@ INVOICE_EVENTS = frozenset({
     'invoice.scheduled_charge_failed', 'invoice.canceled', 'invoice.refunded', 'invoice.deleted'})
 REFUND_EVENTS = frozenset({'refund.created', 'refund.updated'})
 CUSTOMER_EVENTS = frozenset({'customer.created', 'customer.deleted'})
+BOOKING_EVENTS = frozenset({'booking.created', 'booking.updated'})
 
 
 # --- Storing ----------------------------------------------------------------------------------------
@@ -111,7 +112,8 @@ def _refs(payload: dict) -> dict[str, Any]:
     refs = {'order_id': _id(item.get('order_id')), 'payment_id': _id(item.get('payment_id')),
             'customer_id': _id(item.get('customer_id')) or _id(recipient.get('customer_id')),
             'merge_from': [_id(value) for value in sources[:MERGE_MAX]] if isinstance(sources, list) else [],
-            'merge_to': _id(merge.get('to_customer_id'))}
+            'merge_to': _id(merge.get('to_customer_id')),
+            'booking_id': _id(item.get('id')) if payload.get('type') == 'booking' else ''}
     refs['merge_from'] = [value for value in refs['merge_from'] if value]
     return {name: value for name, value in refs.items() if value}
 
@@ -186,6 +188,11 @@ def _dispatch(event: SquareEvent) -> str:
         return _refund(event)
     if event.event_type in CUSTOMER_EVENTS:
         return _customer(event)
+    if event.event_type in BOOKING_EVENTS:
+        from booking import engine   # it imports billing
+
+        booking_id = event.refs.get('booking_id') or event.object_id
+        return 'done' if booking_id and engine.sync(booking_id) is not None else 'ignored'
     return 'ignored'
 
 

@@ -15,7 +15,7 @@
       "name": "DC Mobile Notary",
       "logoUrl": "https://cdn.prod.website-files.com/6432b1408e9cf5532f6bc77b/6433b649d57930296844cac0_dcmobilenotarylogo.png",
       "homepageTrigger": {"runFunction": "onHomepage"},
-      "openLinkUrlPrefixes": ["https://crm.zoho.com/crm/", "https://api.dcmobilenotary.net/crm/panel/", "https://api.dcmobilenotary.net/billing/panel/"]
+      "openLinkUrlPrefixes": ["https://crm.zoho.com/crm/", "https://api.dcmobilenotary.net/crm/panel/", "https://api.dcmobilenotary.net/billing/panel/", "https://api.dcmobilenotary.net/booking/panel/"]
     },
     "gmail": {"contextualTriggers": [{"unconditional": {}, "onTriggerFunction": "onGmailMessage"}]}
   }

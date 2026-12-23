@@ -1,0 +1,31 @@
+{% extends "billing/panel/base.html" %}
+{% block title %}Move the appointment{% endblock %}
+{% block panel %}
+{% include "booking/panel/_styles.html" %}
+{% include "booking/panel/_problems.html" %}
+<section class="card">
+    <h1>Move the appointment</h1>
+    <p style="margin:8px 0 0">Now: <b>{{ item.when }}</b>, {{ item.length }}{% if item.team %}, with {{ item.team }}{% endif %}<br>{{ item.service }} · {{ item.kind }}{% if item.where %} · {{ item.where }}{% endif %}</p>
+    <p class="hint">Another service, office or address: cancel this one and book a new one.</p>
+</section>
+<form method="post" action="{{ page_url }}" id="form" novalidate>
+    {% csrf_token %}<input type="hidden" name="op" value="move"><input type="hidden" name="appointment" value="{{ item.row.public_id }}">
+    <input type="hidden" name="version" value="{{ item.version }}"><input type="hidden" name="picked" value="{{ values.picked }}">
+    <input type="hidden" name="service" value="{{ values.service }}"><input type="hidden" name="office" value="{{ values.office }}">
+    <section class="card">
+        <h2 style="margin-bottom:12px">New time</h2>
+        {% include "booking/panel/_when.html" %}
+    </section>
+    <section class="card">
+        <label class="field" style="display:block"><span>Instructions for the client</span><textarea id="client_note" name="client_note" maxlength="1500">{{ values.client_note }}</textarea></label>
+        {% if email %}<label class="tick" style="margin-top:8px"><input type="checkbox" name="tell" value="1"{% if values.tell %} checked{% endif %}><span>Email the client the new details. Their calendar event moves too.</span></label>
+        {% else %}<p class="hint">There is no email of this client. Tell them yourself.</p>{% endif %}
+    </section>
+    <div class="bar">
+        <div aria-live="polite"><span class="t" id="chosen">Same time</span><span class="s" id="chosen-who"></span></div>
+        <button type="submit" id="go">Save</button>
+    </div>
+</form>
+<p style="margin:16px 4px 0"><a class="tap" href="{{ item.details }}">Keep it as it is</a></p>
+{% endblock %}
+{% block scripts %}{% include "booking/panel/_script.html" %}{% endblock %}

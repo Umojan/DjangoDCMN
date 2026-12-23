@@ -1,0 +1,10 @@
+{% if rows %}
+<h3>In Square, not on a Zoho record yet</h3>
+<p class="muted" style="margin-bottom:4px">Made in the Square app for this client. Save one here, and this record follows its changes.</p>
+{% for row in rows %}
+<div class="appt">
+    <div><div class="name">{{ row.when }}</div><div class="sub">{{ row.service|default:"Appointment" }}{% if row.team %} · with {{ row.team }}{% endif %}</div></div>
+    <form method="post" action="{{ action }}">{% csrf_token %}<input type="hidden" name="op" value="attach"><input type="hidden" name="booking" value="{{ row.id }}"><button type="submit">Save on this record</button></form>
+</div>
+{% endfor %}
+{% endif %}

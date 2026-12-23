@@ -5,6 +5,7 @@
       "name": "Main office",
       "address": {
         "address_line_1": "1 Example St",
+        "address_line_2": "Suite 5",
         "locality": "Washington",
         "administrative_district_level_1": "DC",
         "postal_code": "20001",

@@ -58,10 +58,10 @@ class PanelState:
     cancel_only: bool = False   # the flags are closed for this record; one of our invoices may still be canceled
 
 
-def panel_url(module: str, record_id: str, *, origin: str = '') -> str:
-    """The absolute URL the Gmail sidebar opens."""
+def panel_url(module: str, record_id: str, *, origin: str = '', name: str = 'billing_panel') -> str:
+    """The absolute URL the Gmail sidebar opens; `name` is the panel."""
     base = str(getattr(settings, 'BASE_URL', '') or '').rstrip('/')
-    return base + _url('billing_panel', module, record_id, origin)
+    return base + _url(name, module, record_id, origin)
 
 
 def page_url(state: PanelState, **extra) -> str:

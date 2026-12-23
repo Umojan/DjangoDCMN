@@ -38,7 +38,7 @@ class FieldSpec:
     api_name: str
     label: str
     data_type: str        # text|textarea|picklist|multiselectpicklist|integer|boolean|website|lookup|subform|
-    #                       currency|date
+    #                       currency|date|datetime
     length: int | None = None
     values: tuple[str, ...] = ()              # picklist display values, in order
     lookup_module: str | None = None
@@ -167,6 +167,18 @@ SQUARE_FIELDS: tuple[FieldSpec, ...] = (
 )
 SQUARE_CONTACT_FIELDS = (*SQUARE_FIELDS, _text('Square_Customer_ID', 60, tooltip=DCMN_TOOLTIP))
 
+# --- Square appointments (app `booking`) -----------------------------------------------------------
+
+APPOINTMENT_FIELDS: tuple[FieldSpec, ...] = (
+    _picklist('Square_Appointment_Status', ('Booked', 'Pending', 'Canceled', 'Canceled by client', 'Declined', 'No show'),
+              tooltip=DCMN_TOOLTIP),
+    FieldSpec('Square_Appointment_Time', 'Square Appointment Time', 'datetime', tooltip=DCMN_TOOLTIP),
+    _text('Square_Appointment_Type', 20, tooltip=DCMN_TOOLTIP),
+    _text('Square_Appointment_With', 150, tooltip=DCMN_TOOLTIP),
+    _text('Square_Appointment_Place', 255, tooltip=DCMN_TOOLTIP),
+    FieldSpec('Square_Appointments', 'Square Appointments', 'textarea', length=2000, tooltip=DCMN_TOOLTIP),
+)
+
 # --- Target modules (§6.2), GAQL first: the apply order of ZOHO-SETUP Z3.2 ------------------------
 
 SPEC: dict[str, list[FieldSpec]] = {
@@ -207,8 +219,8 @@ SPEC: dict[str, list[FieldSpec]] = {
     ],
 }
 for _specs in SPEC.values():
-    _specs.extend(SQUARE_FIELDS)
-SPEC['Contacts'] = list(SQUARE_CONTACT_FIELDS)
+    _specs.extend((*SQUARE_FIELDS, *APPOINTMENT_FIELDS))
+SPEC['Contacts'] = [*SQUARE_CONTACT_FIELDS, *APPOINTMENT_FIELDS]
 
 # Options added by hand to an existing picklist (C11: Django never edits an existing picklist).
 MANUAL_OPTIONS: dict[tuple[str, str], tuple[str, ...]] = {(GAQL, 'GET_A_QUOTE_LEADS'): ('Web Quote Request',)}

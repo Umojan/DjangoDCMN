@@ -1,0 +1,69 @@
+{{ catalog|json_script:"catalog" }}
+<script>
+var Booking = (function () {
+    var $ = function (selector, root) { return (root || document).querySelector(selector); };
+    var $$ = function (selector, root) { return Array.prototype.slice.call((root || document).querySelectorAll(selector)); };
+    var form = $('#form'), box = $('#slot'), catalog = JSON.parse($('#catalog').textContent), busy = false, lost = false, turn = 0;
+    var go = $('#go'), title = $('#chosen'), under = $('#chosen-who'), empty = title ? title.textContent : '';
+    var kept = form.querySelector('[name=picked]');   // move page: a chosen time that the new list does not have
+
+    function field(name) { return $('[name="' + name + '"]', form); }
+    function picked() { return $('[name=slot]:checked', box); }
+    function summary() {
+        if (!title) { return; }
+        var slot = picked(), text = '', who = '';
+        if ($('#custom-tick').checked) {
+            var date = $('#date').value, time = $('#time').value, person = $('#custom_team');
+            if (date && time) { text = new Date(date + 'T' + time).toLocaleString('en-US', {weekday: 'long', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}); }
+            who = person.value ? person.options[person.selectedIndex].text : '';
+        } else if (slot) { text = slot.dataset.text; who = slot.dataset.who; }
+        title.textContent = text || (kept && kept.value ? 'Choose a time' : empty);
+        under.textContent = text && who ? 'with ' + who : '';
+    }
+    function load(day) {
+        var mine = ++turn, query = {service: field('service').value, office: field('office').value, team: $('#team').value, minutes: $('#minutes').value, day: day || box.dataset.day, slot: box.dataset.slot};
+        if (day) { box.dataset.day = day; }
+        if ($('#custom-tick').checked) { ready(); return; }
+        box.style.opacity = '.5'; box.setAttribute('aria-busy', 'true'); go.disabled = true;   // the old times are not for this person
+        if ($('.days', box)) { $('.days', box).inert = true; }
+        fetch(box.dataset.url + '&' + new URLSearchParams(query), {credentials: 'same-origin'}).then(function (answer) {
+            if (!answer.ok) { throw answer; } return answer.text();
+        }).then(function (html) { if (mine === turn) { box.innerHTML = html; var slot = picked(), day = slot ? slot.closest('[data-day-times]').dataset.dayTimes : '1'; show(day); } }).catch(function () {
+            if (mine !== turn) { return; }
+            box.innerHTML = '<p class="muted" style="margin:14px 0 0">The free times could not be loaded. <button type="button" class="quiet" data-day="' + box.dataset.day + '">Try again</button></p>';
+        }).then(function () { if (mine === turn) { ready(); } });
+    }
+    function ready() { box.style.opacity = ''; box.removeAttribute('aria-busy'); go.disabled = busy; summary(); }
+    function match() { var custom = $('#custom-tick').checked; $('#custom').hidden = !custom; box.hidden = custom; }
+    function show(number) {
+        $$('[data-tab]', box).forEach(function (tab) { tab.setAttribute('aria-pressed', String(tab.dataset.tab === number)); });
+        $$('[data-day-times]', box).forEach(function (part) { part.hidden = part.dataset.dayTimes !== number; });
+    }
+    box.addEventListener('click', function (event) { var tab = event.target.closest('[data-tab]'); if (tab) { show(tab.dataset.tab); } });
+    box.addEventListener('click', function (event) { var button = event.target.closest('[data-day]'); if (button && button !== box && button.dataset.day) { load(button.dataset.day); } });
+    form.addEventListener('change', function (event) {
+        var name = event.target.name;
+        if (name === 'slot') { box.dataset.slot = event.target.value; if (kept) { kept.value = event.target.value; } }
+        if (name === 'service') { var item = catalog[event.target.value]; if (item) { var length = $('#minutes'); if (!$('option[value="' + item.minutes + '"]', length)) { length.add(new Option(item.minutes + ' min', item.minutes)); } length.value = item.minutes; } }
+        if (name === 'custom') { match(); if (event.target.checked) { if ($('#team').value && !$('#custom_team').value) { $('#custom_team').value = $('#team').value; } $('#date').focus(); } }
+        if (['service', 'office', 'team', 'minutes', 'custom'].indexOf(name) >= 0) { load(); }
+        if (['date', 'time', 'custom_team', 'minutes', 'custom', 'slot'].indexOf(name) >= 0 && $('#accept')) { $('#accept').remove(); }
+        summary();
+    });
+    form.addEventListener('input', summary);
+    form.addEventListener('submit', function (event) {
+        if (!navigator.onLine) { event.preventDefault(); lost = true; $('#offline').hidden = false; $('#offline').scrollIntoView({block: 'center'}); return; }
+        if (busy) { event.preventDefault(); return; }
+        busy = true; setTimeout(function () { go.disabled = true; }, 0);
+    });
+    window.addEventListener('online', function () { if (lost) { $('#offline').hidden = true; lost = false; } });
+    // Also after Back: the browser has filled the fields again by now, so the page has to match them.
+    window.addEventListener('pageshow', function () { busy = false; match(); load(); });
+    if ($('#error')) { $('#error').focus({preventScroll: true}); $('#error').scrollIntoView({block: 'start'}); }
+    $$('[data-place]').forEach(function (anchor) { anchor.addEventListener('click', function () {
+        var place = document.getElementById(anchor.dataset.place), target = place && (place.matches('input, select, textarea') ? place : $('input:not([type=hidden]), select', place));
+        if (target) { setTimeout(function () { target.focus(); }, 0); }
+    }); });
+    return {$: $, $$: $$, form: form, field: field, catalog: catalog};
+})();
+</script>

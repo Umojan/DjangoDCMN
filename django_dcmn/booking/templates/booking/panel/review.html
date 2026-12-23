@@ -1,0 +1,39 @@
+{% extends "billing/panel/base.html" %}
+{% block title %}Review{% endblock %}
+{% block panel %}
+{% include "booking/panel/_styles.html" %}
+{% if warning %}<div class="msg warn" role="status"><b>{{ warning }}</b> You chose to book it anyway.</div>{% endif %}
+<div class="msg error" id="offline" role="alert" hidden>{{ offline }}</div>
+<form method="post" action="{{ page_url }}" id="back">{% csrf_token %}<input type="hidden" name="op" value="edit"><input type="hidden" name="payload" value="{{ payload }}"></form>
+<section class="card">
+    <div class="top"><p class="big-day">{{ day }}<span>{{ span }}</span></p><button class="quiet" form="back" type="submit">Change</button></div>
+    <dl class="kv" style="margin-top:18px">
+        <dt>Service</dt><dd>{{ service }}<small>{{ length }}</small></dd>
+        <dt>With</dt><dd>{{ team }}</dd>
+        <dt>{{ kind }}</dt><dd>{{ where }}{% if values.kind != "office" %}<small>In the Square calendar of {{ office }}</small>{% endif %}</dd>
+        <dt>Client</dt><dd>{{ recipient.name }}<small>{{ recipient.email|default:"no email" }} · {{ phone }}</small></dd>
+        <dt>In Square</dt><dd>{% if profile %}{{ profile.name }}<small>{{ profile.email|default:"no email" }} · {% if adds_phone %}this phone will be added{% else %}{{ profile.phone }}{% endif %}</small>{% else %}A new client is made{% endif %}</dd>
+        {% if values.client_note %}<dt>Instructions</dt><dd style="font-weight:400">{{ values.client_note|linebreaksbr }}</dd>{% endif %}
+        {% if values.staff_note %}<dt>Internal note</dt><dd style="font-weight:400">{{ values.staff_note|linebreaksbr }}</dd>{% endif %}
+    </dl>
+</section>
+<form method="post" action="{{ page_url }}" id="send" class="card">
+    {% csrf_token %}<input type="hidden" name="op" value="book"><input type="hidden" name="payload" value="{{ payload }}"><input type="hidden" name="nonce" value="{{ nonce }}">
+    <p style="text-align:center">{% if values.tell %}The confirmation goes to <b>{{ recipient.email }}</b>.{% else %}<b>The client gets no email.</b> Tell them yourself.{% endif %}{% if staff_told == "yes" %} {{ team }} gets an email too.{% elif staff_told == "no" %} <b>{{ team }} has no email address in Square.</b> Tell them yourself.{% endif %}</p>
+    <button type="submit" class="primary big" id="go">{% if values.tell %}Book and email the client{% else %}Book the appointment{% endif %}</button>
+</form>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+    var form = document.getElementById('send'), go = document.getElementById('go'), sent = false;
+    form.addEventListener('submit', function (event) {
+        if (!navigator.onLine) { event.preventDefault(); document.getElementById('offline').hidden = false; document.getElementById('offline').scrollIntoView({block: 'center'}); return; }
+        if (sent) { event.preventDefault(); return; }
+        sent = true; setTimeout(function () { go.disabled = true; go.textContent = 'Booking in Square…'; }, 0);
+    });
+    window.addEventListener('online', function () { document.getElementById('offline').hidden = true; });
+    window.addEventListener('pageshow', function (event) { if (event.persisted) { location.reload(); } });
+})();
+</script>
+{% endblock %}

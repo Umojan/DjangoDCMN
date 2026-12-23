@@ -1,0 +1,26 @@
+{% autoescape off %}{{ headline }}
+
+Hi{% if name %} {{ name }}{% endif %},
+
+{% if canceled %}The appointment below will not take place.{% elif event == 'moved' %}These are the details of your appointment now.{% else %}We look forward to seeing you. These are the details of your appointment.{% endif %}
+
+{{ day }}
+{{ span }}
+{{ facts.service }}
+{% if told %}
+Our last email said {{ told }}. That time is off too.
+{% endif %}{% if not canceled %}
+{% if facts.kind == 'mobile' %}We come to you: {{ where }}{% elif facts.kind == 'online' %}{% if facts.link %}Join: {{ facts.link }}{% else %}{{ where }}{% endif %}{% else %}Where: DC Mobile Notary, {{ where }}
+{{ map_url }}{% endif %}
+{% if facts.client_note %}
+Before the appointment:
+{{ facts.client_note }}
+{% endif %}
+The attached calendar event adds this appointment to your calendar.
+{% endif %}
+{% if canceled %}Would you like another time?{% else %}Questions or changes?{% endif %} Reply to this email or call {{ phone }}.
+
+DC Mobile Notary
+{{ reply_to }}
+{{ ref }}
+{% endautoescape %}

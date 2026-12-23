@@ -1,0 +1,102 @@
+{% extends "billing/panel/base.html" %}
+{% block title %}Appointment{% endblock %}
+{% block panel %}
+{% include "booking/panel/_styles.html" %}
+{% include "booking/panel/_problems.html" %}
+<section class="card" id="existing"{% if not rows %} hidden{% endif %}>
+    <h2>Appointments of this client</h2>
+    {% for item in rows %}{% include "booking/panel/_appointment.html" %}{% endfor %}
+    <div id="client" data-url="{{ client_url }}"></div>
+</section>
+
+<form method="post" action="{{ page_url }}" id="form" novalidate>
+    {% csrf_token %}<input type="hidden" name="op" value="review">
+    <section class="card">
+        <h2 style="margin-bottom:12px">What</h2>
+        <div class="fields">
+            <label class="field wide"><span>Service</span><select id="service" name="service"{% if "service" in bad %} aria-invalid="true"{% endif %}><option value="">Choose a service</option>{% for item in services %}<option value="{{ item.id }}"{% if item.id == values.service %} selected{% endif %}>{{ item.name }}</option>{% endfor %}</select></label>
+        </div>
+        <fieldset id="kind" style="margin-top:16px"><legend class="lab">Where it takes place</legend>
+            <div class="three">{% for code, name in kinds %}<label class="choice slim"><input type="radio" name="kind" value="{{ code }}"{% if code == values.kind %} checked{% endif %}><span><b>{% if code == "office" %}At our office{% elif code == "mobile" %}We go to the client{% else %}Online{% endif %}</b></span></label>{% endfor %}</div>
+        </fieldset>
+        <div class="fields" style="margin-top:16px">
+            <label class="field wide"><span data-kind="office">Office</span><span data-kind="mobile online">Calendar of</span><select id="office" name="office"{% if "office" in bad %} aria-invalid="true"{% endif %}>{% for item in offices %}<option value="{{ item.id }}"{% if item.id == values.office %} selected{% endif %}>{{ item.name }}{% if item.address %}, {{ item.address }}{% endif %}</option>{% endfor %}</select></label>
+            <label class="field wide" data-kind="mobile"><span>Street address of the client</span><input type="text" id="street" name="street" maxlength="200" autocomplete="off" value="{{ values.street }}"{% if "street" in bad %} aria-invalid="true"{% endif %}></label>
+            <label class="field" data-kind="mobile"><span>Apartment or suite <span class="opt">optional</span></span><input type="text" id="unit" name="unit" maxlength="60" autocomplete="off" value="{{ values.unit }}"></label>
+            <label class="field" data-kind="mobile"><span>City</span><input type="text" id="city" name="city" maxlength="80" autocomplete="off" value="{{ values.city }}"{% if "city" in bad %} aria-invalid="true"{% endif %}></label>
+            <label class="field" data-kind="mobile"><span>State</span><input type="text" id="state" name="state" maxlength="2" autocomplete="off" placeholder="VA" value="{{ values.state }}"{% if "state" in bad %} aria-invalid="true"{% endif %}></label>
+            <label class="field" data-kind="mobile"><span>ZIP</span><input type="text" inputmode="numeric" id="zip" name="zip" maxlength="10" autocomplete="off" value="{{ values.zip }}"{% if "zip" in bad %} aria-invalid="true"{% endif %}></label>
+            <label class="field wide" data-kind="online"><span>Meeting link <span class="opt">optional, you can send it later</span></span><input type="text" inputmode="url" id="link" name="link" maxlength="500" autocomplete="off" placeholder="https://" value="{{ values.link }}"{% if "link" in bad %} aria-invalid="true"{% endif %}></label>
+        </div>
+    </section>
+
+    <section class="card">
+        <h2 style="margin-bottom:12px">When</h2>
+        {% if asked %}<p class="hint amber" style="margin:0 0 14px">The client asked for {{ asked }}.</p>{% endif %}
+        {% include "booking/panel/_when.html" %}
+    </section>
+
+    <section class="card">
+        <h2 style="margin-bottom:12px">Client</h2>
+        <div class="fields">
+            <label class="field wide"><span>Name</span><input type="text" id="name" name="name" maxlength="300" autocomplete="off" value="{{ values.name }}"{% if "name" in bad %} aria-invalid="true"{% endif %}></label>
+            <label class="field"><span>Email</span><input type="text" inputmode="email" id="email" name="email" maxlength="254" autocomplete="off" value="{{ values.email }}"{% if "email" in bad %} aria-invalid="true"{% endif %}></label>
+            <label class="field"><span>Phone</span><input type="text" inputmode="tel" id="phone" name="phone" maxlength="40" autocomplete="off" value="{{ values.phone }}"{% if "phone" in bad %} aria-invalid="true"{% endif %}></label>
+        </div>
+        <p class="hint">For this appointment only. The Zoho record does not change.</p>
+        {% if profiles %}
+        <fieldset id="customer" style="margin-top:18px"><legend class="lab">Square has somebody with the same phone or email. Is it this client?</legend>
+            <div class="stack">
+                {% for profile in profiles %}<label class="choice"><input type="radio" name="customer" value="{{ profile.id }}"><span><b>{{ profile.name }}</b><small>{{ profile.email|default:"no email" }} · {{ profile.phone|default:"no phone" }}</small></span></label>{% endfor %}
+                <label class="choice"><input type="radio" name="customer" value="new"><span><b>No, make a new client in Square</b></span></label>
+            </div>
+        </fieldset>
+        {% elif values.customer %}<input type="hidden" name="customer" value="{{ values.customer }}">{% endif %}
+    </section>
+
+    <section class="card">
+        <h2 style="margin-bottom:12px">Notes</h2>
+        <label class="field" style="display:block"><span>Instructions for the client</span><textarea id="client_note" name="client_note" maxlength="1500">{{ values.client_note }}</textarea></label>
+        <label class="field" style="display:block; margin-top:14px"><span>Internal note <span class="opt">the client does not see it</span></span><textarea id="staff_note" name="staff_note" maxlength="1500" style="min-height:64px">{{ values.staff_note }}</textarea></label>
+        <label class="tick" style="margin-top:8px"><input type="checkbox" name="tell" value="1"{% if values.tell %} checked{% endif %}><span>Email the client the confirmation, the instructions and a calendar event</span></label>
+        {% if upcoming %}<div class="msg warn" id="again"><p>{{ upcoming }}</p><label class="tick" style="padding-bottom:0"><input type="checkbox" name="again" value="1"{% if values.again %} checked{% endif %}><span>This is one more appointment</span></label></div>{% endif %}
+    </section>
+
+    <div class="bar">
+        <div aria-live="polite"><span class="t" id="chosen">Choose a time</span><span class="s" id="chosen-who"></span></div>
+        <button type="submit" id="go">Review</button>
+    </div>
+</form>
+{% endblock %}
+{% block scripts %}
+{{ instructions|json_script:"instructions" }}
+{% include "booking/panel/_script.html" %}
+<script>
+(function () {
+    var $ = Booking.$, $$ = Booking.$$, form = Booking.form, given = JSON.parse($('#instructions').textContent), note = $('#client_note');
+    function kind() { return ($('[name=kind]:checked', form) || {}).value || 'office'; }
+    function show() { $$('[data-kind]').forEach(function (part) { part.hidden = part.dataset.kind.split(' ').indexOf(kind()) < 0; }); }
+    function text() { var item = Booking.catalog[Booking.field('service').value]; return given.texts[kind()] + (item && item.notary ? ' ' + given.sign : ''); }
+    var ours = text();
+    form.addEventListener('change', function (event) {
+        if (event.target.name === 'kind' || event.target.name === 'service') {
+            if (note.value.trim() === ours) { note.value = text(); }   // a text the manager wrote stays
+            ours = text(); show();
+        }
+        var hidden = $('input[type=hidden][name=customer]', form);
+        if (hidden && (event.target.name === 'email' || event.target.name === 'phone')) { hidden.remove(); }
+    });
+    show();
+    window.addEventListener('pageshow', function () { ours = text(); show(); });   // after Back the fields are filled again
+    var box = $('#client');
+    fetch(box.dataset.url, {credentials: 'same-origin'}).then(function (answer) { return answer.ok ? answer.text() : ''; }).then(function (html) {
+        if (html.trim()) { box.innerHTML = html; $('#existing').hidden = false; }
+    }).catch(function () {});
+    box.addEventListener('submit', function (event) {
+        if (box.dataset.sent) { event.preventDefault(); return; }
+        box.dataset.sent = '1'; setTimeout(function () { $$('button', box).forEach(function (button) { button.disabled = true; }); }, 0);
+    });
+    window.addEventListener('pageshow', function (event) { if (event.persisted) { delete box.dataset.sent; $$('button', box).forEach(function (button) { button.disabled = false; }); } });
+})();
+</script>
+{% endblock %}

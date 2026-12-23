@@ -8,7 +8,7 @@ from . import flags
 from .square.client import client
 from .square.types import Location
 
-CACHE_KEY = 'billing:loc:{environment}'
+CACHE_KEY = 'billing:loc:2:{environment}'   # a new number when `Location` gets a field
 CACHE_S = 24 * 3600
 
 

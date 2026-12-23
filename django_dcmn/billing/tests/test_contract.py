@@ -47,7 +47,8 @@ class ParseTests(SimpleTestCase):
     def test_locations(self):
         first, second = [Location.parse(item) for item in load('locations')['locations']]
         self.assertEqual(first, Location('LEXAMPLE1', 'Main office', 'ACTIVE', 'America/New_York', 'USD', 'US',
-                                         ('CREDIT_CARD_PROCESSING', 'AUTOMATIC_TRANSFERS')))
+                                         ('CREDIT_CARD_PROCESSING', 'AUTOMATIC_TRANSFERS'),
+                                         '1 Example St, Suite 5, Washington, DC 20001'))
         self.assertEqual((second.status, second.capabilities), ('INACTIVE', ()))
 
     def test_customers(self):
@@ -184,7 +185,8 @@ class FakeShapeTests(BillingTestCase):
         self.assertShape(self.answer('POST', '/v2/invoices/search', json={
             'query': {'filter': {'location_ids': ['L_DC']}}}), 'invoices.payment_requests.uid')
         self.assertShape(self.answer('POST', '/v2/orders/batch-retrieve', json={'order_ids': [invoice['order_id']]}))
-        self.assertShape(self.answer('GET', '/v2/locations'), 'locations.currency', 'locations.capabilities')
+        self.assertShape(self.answer('GET', '/v2/locations'), 'locations.currency', 'locations.capabilities',
+                         'locations.address.address_line_1')
         self.assertShape({'token': self.answer('POST', '/oauth2/token/status')},
                          'token.merchant_id', 'token.expires_at')
 

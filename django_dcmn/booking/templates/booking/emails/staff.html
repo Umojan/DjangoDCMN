@@ -1,0 +1,15 @@
+<div lang="en" style="font-family: Arial, sans-serif; font-size: 15px; color: #222; line-height: 1.6; max-width: 600px;">
+    <h2 style="color: {% if canceled %}#991b1b{% else %}#003e9c{% endif %}; margin: 0 0 12px;">{{ headline }}</h2>
+    <p style="font-size: 17px; margin: 0 0 14px;"><strong>{{ day }}</strong><br><strong>{{ span }}</strong> ({{ length }})</p>
+    <p>
+        <strong>{{ facts.service }}</strong> · {{ kind }}<br>
+        {{ facts.name }}{% if facts.phone %} · <a href="tel:{{ facts.phone }}">{{ facts.phone }}</a>{% endif %}<br>
+        {% if facts.kind == 'online' %}{% if facts.link %}<a href="{{ facts.link }}">{{ facts.link }}</a>{% else %}Online, the link is not set yet{% endif %}{% else %}{{ where }}{% if map_url %} · <a href="{{ map_url }}">map</a>{% endif %}{% endif %}
+    </p>
+    {% if told %}<p>Our last email said {{ told }}. That time is off too.</p>{% endif %}
+    {% if facts.staff_note and not canceled %}<p><strong>Internal note:</strong><br>{{ facts.staff_note|linebreaksbr }}</p>{% endif %}
+    {% if facts.client_note and not canceled %}<p><strong>The client was told:</strong><br>{{ facts.client_note|linebreaksbr }}</p>{% endif %}
+    {% if canceled and facts.reason %}<p><strong>Reason:</strong> {{ facts.reason }}</p>{% endif %}
+    <p><a href="{{ facts.record_url }}">Open the record in Zoho</a></p>
+    <p style="font-size: 13px; color: #777;">{{ ref }}{% if facts.by %} · by {{ facts.by }}{% endif %}</p>
+</div>

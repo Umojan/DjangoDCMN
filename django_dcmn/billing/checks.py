@@ -38,7 +38,7 @@ State = Literal['PASS', 'FAIL', 'WARN', 'SKIP']
 EVENT_TYPES = (
     'invoice.created', 'invoice.published', 'invoice.updated', 'invoice.payment_made',
     'invoice.scheduled_charge_failed', 'invoice.canceled', 'invoice.refunded', 'invoice.deleted', 'refund.created',
-    'refund.updated', 'customer.created', 'customer.deleted',
+    'refund.updated', 'customer.created', 'customer.deleted', 'booking.created', 'booking.updated',
 )
 SCOPES = frozenset({   # of an OAuth token; a personal one has none
     'MERCHANT_PROFILE_READ', 'CUSTOMERS_READ', 'CUSTOMERS_WRITE', 'ORDERS_READ', 'ORDERS_WRITE', 'INVOICES_READ',
