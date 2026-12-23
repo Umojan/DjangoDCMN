@@ -682,7 +682,7 @@ def _copy_files(source: tuple[str, str], target: tuple[str, str], beat) -> None:
 def _copy_file(source: tuple[str, str], target: tuple[str, str], file: dict) -> None:
     name, size, link = (str(file.get(key) or '') for key in ('File_Name', 'Size', '$link_url'))
     there = zoho.related(*target, 'Attachments')
-    if link:
+    if link and file.get('$type') != 'Attachment':          # an uploaded file has a link too, to its place in WorkDrive
         if not any(str(f.get('$link_url') or '') == link for f in there):
             zoho.attach_link(*target, link)
         return

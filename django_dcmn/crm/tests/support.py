@@ -133,7 +133,13 @@ class FakeCrm:
         return record
 
     def add_file(self, module: str, record_id: str, name: str, content: bytes = b'', **fields) -> dict:
-        file = {'id': self.next_id(), 'File_Name': name, 'Size': str(len(content)), 'content': content, **fields}
+        """As live (checked 2026-12-23): Zoho keeps files in WorkDrive, so an uploaded one has a `$link_url` too; only
+        `$type` tells it from a link."""
+        file_id = self.next_id()
+        kind = {'$type': 'Link URL', '$file_id': None, 'Size': '0'} if '$link_url' in fields else {
+            '$type': 'Attachment', '$file_id': file_id, 'Size': str(len(content)),
+            '$link_url': f'https://workdrive.zoho.com/file/{file_id}'}
+        file = {'id': file_id, 'File_Name': name, 'content': content, **kind, **fields}
         self.files[(module, record_id)].append(file)
         return file
 
