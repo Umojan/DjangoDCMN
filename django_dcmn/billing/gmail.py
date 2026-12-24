@@ -34,6 +34,7 @@ from .zoho_port import CONTACTS_MODULE, FIRST_NAME_MAX, LAST_NAME_MAX, get_port
 logger = logging.getLogger(__name__)
 
 ORIGIN = 'gmail'
+LEADS_MODULE = 'Leads'   # website chats: a person, never an order
 NO_REPLY = re.compile(r'(?i)(?:^|[-_.+])(?:no|do[-_.]?not)[-_.]?reply(?:$|[-_.+\d])'
                       r'|^(?:notifications?|notify|alerts|mailer-daemon|postmaster|bounces?)(?:$|[-_+\d])')
 # Where our own people read mail. A staff address at a public provider makes only that address internal.
@@ -114,6 +115,10 @@ class BillingGmailPolicy(GmailPolicy):
         billed = (module for module in flags.MODULES if module in self.billed and module != CONTACTS_MODULE)
         return tuple(dict.fromkeys((*self.crm.modules(), *billed)))
 
+    def leads(self) -> tuple[str, ...]:
+        """Searched last, for a client with no contact and no order: a link to Zoho, nothing to bill or to do."""
+        return (LEADS_MODULE,) if self.billed else ()
+
     def field_map(self, module: str) -> dict:
         if module == CONTACTS_MODULE or module in SOURCE_FIELD_MAPS:
             return self.crm.field_map(module)
@@ -126,7 +131,7 @@ class BillingGmailPolicy(GmailPolicy):
         return tuple(dict.fromkeys((self.field_map(module)['email'], *(source_map.email if source_map else ()))))
 
     def visible(self, module: str, client_name: str) -> bool:
-        if module == CONTACTS_MODULE:   # the home of every order, also when it can not be billed itself
+        if module in (CONTACTS_MODULE, *self.leads()):   # the client, also when nothing can be billed on it
             return self.crm.visible(module, client_name) or self._is_billed_client(client_name)
         return ((module in self.crm.modules() and self.crm.visible(module, client_name))
                 or self.may_invoice(module, client_name))
@@ -200,7 +205,10 @@ class BillingContextRequest(serializers.Serializer):
 
 
 class BillingGmailContextView(GmailContextView):
-    """First the contact of the sender only; `orders` adds the records; `query` searches by hand."""
+    """First the contact of the sender only; `orders` adds the records; `query` searches by hand.
+
+    A client without a contact gets the records at once: many of them have an email and no contact.
+    """
 
     policy_class = BillingGmailPolicy
     partial_cache_ttl = 30
@@ -231,11 +239,22 @@ class BillingGmailContextView(GmailContextView):
         if not email:
             return _found()
         contacts, partial = self.lookup((CONTACTS_MODULE,), email)
-        records, failed = self.lookup(self.policy.modules(), email) if orders else ({}, False)
+        no_contact = contacts.get(CONTACTS_MODULE) == []   # None: Zoho did not answer
+        records, failed = self.lookup(self.policy.modules(), email) if orders or no_contact else ({}, False)
         if not contacts and not records:
             return None
-        return _found(contacts.get(CONTACTS_MODULE), [record for rows in records.values() for record in rows],
-                      orders=orders, partial=partial or failed)
+        orders = orders or bool(records)   # nothing could be read: the sidebar keeps its button to try again
+        if no_contact and records and not failed and not any(records.values()):
+            records, failed = self.lookup(self.policy.leads(), email)
+        rows = [record for found in records.values() for record in found]
+        return _found(contacts.get(CONTACTS_MODULE) or self.linked_contacts(rows), rows, orders=orders,
+                      partial=partial or failed)
+
+    def linked_contacts(self, records: list[dict]) -> list[dict]:
+        """The contacts the orders are linked to: a client may order with another address than the contact has."""
+        linked = {record['contact_id']: record.get('contact_name', '') for record in records if record['contact_id']}
+        return [self.contact_summary(contact_id, name) for contact_id, name in linked.items()
+                if self.policy.visible(CONTACTS_MODULE, name)]
 
     def of_link(self, module: str, record_id: str, *, orders: bool) -> dict | None:
         """The contact, or the order with its contact, of a pasted Zoho link."""

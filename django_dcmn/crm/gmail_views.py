@@ -224,6 +224,7 @@ class GmailContextView(GmailAPIView):
                 'name': _text(row.get(NAME_FIELDS.get(module, 'Name'))) or client or label,
                 'stage': stage, 'record_url': source_url(module, row_id),
                 'contact_id': _record_id(related.get('id') if isinstance(related, dict) else related),
+                'contact_name': _text(zoho_text(related)) if isinstance(related, dict) else '',
                 **offered}
 
 

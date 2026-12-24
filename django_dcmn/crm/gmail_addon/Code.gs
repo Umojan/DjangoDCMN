@@ -260,6 +260,7 @@ function contextCard_(answer, state, senderName) {
   }
   const selected = contacts.find(contact => String(contact.id) === state.contactId)
     || (contacts.length === 1 ? contacts[0] : null);
+  const noContact = !contacts.length && records.length > 0;
   const section = CardService.newCardSection().setHeader('Zoho contact');
   if (selected) {
     addContact_(section, selected);
@@ -273,10 +274,16 @@ function contextCard_(answer, state, senderName) {
         contactId: String(contact.id)
       })));
     });
+  } else if (noContact) {
+    section.addWidget(paragraph_(records.every(record => record.module === 'Leads')
+      ? 'This client is a lead in Zoho, with no contact and no active order.'
+      : 'No Zoho contact is linked to these orders.'));
   } else {
-    addSearch_(section, answer, state, senderName);
+    section.addWidget(paragraph_(notFound_(answer, state)));
+    addSearch_(section, answer, senderName);
   }
-  if (!answer.orders && (selected || (!contacts.length && (answer.sender || state.query)))) {
+  const unread = partial && !contacts.length && !records.length;   // not the same as no orders: a button to try again
+  if ((!answer.orders || unread) && (selected || (!contacts.length && (answer.sender || state.query)))) {
     const load = state_(state, {contactId: selected ? String(selected.id) : '', orders: '1'});
     if (selected && allowedLink_(selected.invoice_url, BILLING_PANEL_ROOT)) {
       section.addWidget(actionButton_('Create invoice', 'chooseContact', load));   // first the order to bill
@@ -285,7 +292,7 @@ function contextCard_(answer, state, senderName) {
   }
   card.addSection(section);
   let matching = [];
-  if (answer.orders && (selected || !contacts.length)) {
+  if (answer.orders && (selected || noContact)) {
     matching = records;
     if (selected) {
       matching = records.filter(record =>
@@ -298,6 +305,11 @@ function contextCard_(answer, state, senderName) {
       const direct = CardService.newCardSection();
       addDirectInvoice_(direct, selected);
       card.addSection(direct);
+    }
+    if (noContact) {
+      const search = CardService.newCardSection();
+      addSearch_(search, answer, senderName);
+      card.addSection(search);
     }
   }
   const hasInvoice = [selected, ...matching].some(item => item && allowedLink_(item.invoice_url, BILLING_PANEL_ROOT));
@@ -326,12 +338,18 @@ function addDirectInvoice_(section, contact) {
   }
 }
 
-// No client was found: a search by hand, and a new contact for a sender that is a client address.
-function addSearch_(section, answer, state, senderName) {
-  const create = answer.create_contact || {};
+function notFound_(answer, state) {
   const searched = state.query || answer.sender;
-  section.addWidget(paragraph_(searched
-    ? 'No Zoho contact matches ' + searched + '.' : 'The sender is not a client address.'));
+  if (!searched) {
+    return 'The sender is not a client address.';
+  }
+  const what = answer.orders && !answer.partial ? 'No Zoho contact or active order' : 'No Zoho contact';
+  return what + ' matches ' + searched + '.';
+}
+
+// No contact was found: a search by hand, and a new contact for a sender that is a client address.
+function addSearch_(section, answer, senderName) {
+  const create = answer.create_contact || {};
   section.addWidget(textInput_('query', 'Find by email or Zoho link', ''));
   section.addWidget(actionButton_('Find', 'findClient', {}));
   if (answer.sender && create.allowed) {

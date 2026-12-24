@@ -172,6 +172,38 @@ test('off and paused are said once', () => {
   assert.match(rendered, /Create invoice/);
 });
 
+test('a client with orders and no contact sees the orders first, then the search', () => {
+  const lead = {...records[0], name: 'Lead', contact_id: null};
+  const rendered = JSON.stringify(
+    setup({response: {...none, records: [lead], orders: true}}).context.onGmailMessage(event));
+  assert.match(rendered, /No Zoho contact is linked to these orders.*Lead.*Create invoice.*Find by email/);
+  assert.match(rendered, /Create Zoho contact/);
+  assert.doesNotMatch(rendered, /matches client@example.test|Show orders/);
+});
+
+test('orders that could not be read are not called missing, and can be loaded again', () => {
+  const rendered = JSON.stringify(
+    setup({response: {...none, orders: true, partial: true}}).context.onGmailMessage(event));
+  assert.match(rendered, /could not be loaded.*No Zoho contact matches client@example.test.*Show orders/);
+  assert.doesNotMatch(rendered, /active order/);
+});
+
+test('a chat lead is called a lead and can only be opened', () => {
+  const lead = {id: '7', module: 'Leads', module_label: 'Leads', name: 'Jane', contact_id: null, actionable: false,
+    record_url: 'https://crm.zoho.com/crm/org1/tab/Leads/7'};
+  const rendered = JSON.stringify(
+    setup({response: {...none, records: [lead], orders: true}}).context.onGmailMessage(event));
+  assert.match(rendered, /is a lead in Zoho, with no contact and no active order.*Leads · Jane.*Open in Zoho/);
+  assert.match(rendered, /Create Zoho contact/);
+  assert.doesNotMatch(rendered, /Create invoice|Add service|linked to these orders/);
+});
+
+test('says that there is no order either once the orders were searched', () => {
+  const rendered = JSON.stringify(setup({response: {...none, orders: true}}).context.onGmailMessage(event));
+  assert.match(rendered, /No Zoho contact or active order matches client@example.test.*Find by email/);
+  assert.doesNotMatch(rendered, /No matching records|Show orders/);
+});
+
 test('no match offers a search and a new contact from the sender', () => {
   const {context} = setup({sender: '"Doe, Jane Q." <Client@example.test>', response: none});
   const rendered = JSON.stringify(context.onGmailMessage(event));

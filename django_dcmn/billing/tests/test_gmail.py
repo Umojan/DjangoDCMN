@@ -156,6 +156,86 @@ class ContextTests(GmailCase):
         self.assertEqual(len(self.context(orders=True)['records']), 1)
         self.assertEqual(sum('Contacts/search' in call.url for call in self.http.calls), 1)
 
+    def test_a_client_with_orders_and_no_contact_is_found_at_once(self):
+        lead = self.order(Client_Email=None, Email=CLIENT)
+
+        for answer in (self.context(), self.context(**{'from': 'office@dcmn.test', 'query': CLIENT})):
+            self.assertEqual((answer['contacts'], [row['id'] for row in answer['records']], answer['orders']),
+                             ([], [lead['id']], True))
+            self.assertEqual(answer['records'][0]['invoice_url'],
+                             url_of('Apostille_Services', lead['id'], origin='gmail'))
+
+    def test_an_order_with_another_address_gives_its_contact(self):
+        home = self.contact(Email='jane.home@clients.test')
+        order = self.order(Client_Contact={'id': home['id'], 'name': 'Jane Doe'})
+        self.order(GAQL_MODULE, Name_of_Client={'id': home['id'], 'name': 'Jane Doe'})
+
+        answer = self.context()
+
+        self.assertEqual([(row['id'], row['name'], row['invoice_url']) for row in answer['contacts']],
+                         [(home['id'], 'Jane Doe', url_of('Contacts', home['id'], origin='gmail'))])
+        self.assertIn(order['id'], [row['id'] for row in answer['records']])
+
+    def test_the_contact_of_an_order_when_contacts_can_not_be_read(self):
+        contact = self.contact()
+        self.order(Client_Contact={'id': contact['id'], 'name': 'Jane Doe'})
+        real_search = type(self.crm)._search
+
+        def contacts_down(crm, module, params):
+            return FakeResponse(500, {}) if module == 'Contacts' else real_search(crm, module, params)
+
+        with patch.object(type(self.crm), '_search', contacts_down):
+            answer = self.context(orders=True)
+
+        self.assertEqual(([row['id'] for row in answer['contacts']], answer['partial']), ([contact['id']], True))
+
+    def test_an_unknown_sender_has_no_contact_and_no_orders(self):
+        answer = self.context()
+
+        self.assertEqual((answer['contacts'], answer['records'], answer['orders'], answer['partial']),
+                         ([], [], True, False))
+
+    def test_a_chat_lead_is_shown_only_when_there_is_nothing_else(self):
+        lead = self.crm.add('Leads', Full_Name='Jane Doe', Email=CLIENT, Lead_Status=None)
+
+        answer = self.context()
+        self.assertEqual([(row['id'], row['module'], row['name'], row['actionable']) for row in answer['records']],
+                         [(lead['id'], 'Leads', 'Jane Doe', False)])
+        self.assertIn('/tab/Leads/', answer['records'][0]['record_url'])
+        self.assertFalse({'invoice_url', 'appointment_url'} & set(answer['records'][0]))
+
+        cache.clear()
+        order = self.order()
+        self.assertEqual([row['id'] for row in self.context()['records']], [order['id']])
+        cache.clear()
+        self.contact()
+        self.assertEqual((self.context()['records'], [row['id'] for row in self.context(orders=True)['records']]),
+                         ([], [order['id']]))
+
+    def test_a_lead_is_no_answer_when_an_order_module_could_not_be_read(self):
+        self.crm.add('Leads', Full_Name='Jane Doe', Email=CLIENT)
+        real_search = type(self.crm)._search
+
+        def deals_down(crm, module, params):
+            return FakeResponse(500, {}) if module == 'Deals' else real_search(crm, module, params)
+
+        with patch.object(type(self.crm), '_search', deals_down):
+            answer = self.context()
+
+        self.assertEqual((answer['records'], answer['partial']), ([], True))
+
+    def test_the_button_to_load_the_orders_stays_when_none_could_be_read(self):
+        real_search = type(self.crm)._search
+
+        def orders_down(crm, module, params):
+            return real_search(crm, module, params) if module == 'Contacts' else FakeResponse(500, {})
+
+        with patch.object(type(self.crm), '_search', orders_down):
+            answer = self.context()
+
+        self.assertEqual((answer['contacts'], answer['records'], answer['orders'], answer['partial']),
+                         ([], [], False, True))
+
     def test_several_contacts(self):
         ids = {self.contact()['id'], self.contact(Full_Name='John Doe')['id']}
 

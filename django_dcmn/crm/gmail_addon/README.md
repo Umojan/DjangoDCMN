@@ -1,6 +1,6 @@
 # DC Mobile Notary Gmail add-on
 
-When a manager opens a customer email, the add-on finds the client in Zoho and shows the contact and, on request, the orders. **Create invoice** (on an order) and **Invoice without an order** (under the list) open the invoice panel in a pop-up, where the manager signs in with an own DCMN login: the add-on itself can not send an invoice. **Add service…** opens the staff panel. Booking from Gmail is not built yet (P3c).
+When a manager opens a customer email, the add-on finds the client in Zoho and shows the contact and, on request, the orders. A client with no contact for this email gets the orders at once, with the contact they are linked to; if there are none, a website chat lead. **Create invoice** (on an order) and **Invoice without an order** (under the list) open the invoice panel in a pop-up, where the manager signs in with an own DCMN login: the add-on itself can not send an invoice. **Add service…** opens the staff panel. Booking from Gmail is not built yet (P3c).
 
 It reads the sender, To and Reply-To of the open message, never its text, and has no compose scope. The client is the sender, unless that is one of our own addresses or a no-reply mailbox: then the one outside address in Reply-To or To. It calls `/api/billing/v1/gmail/context/` for the card and `/api/billing/v1/gmail/contact/` for a new Zoho contact after a confirm card. Django checks a Google ID token on every call and answers only the addresses in `CRM_GMAIL_ALLOWED_EMAILS`.
 
