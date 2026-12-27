@@ -50,8 +50,8 @@ class ShippingOptionAdmin(admin.ModelAdmin):
 # ====== FBI ======
 @admin.register(FbiServicePackage)
 class ServicePackageAdmin(admin.ModelAdmin):
-    list_display = ("label", "code", "price", "sort_order")
-    list_editable = ("sort_order",)
+    list_display = ("label", "code", "price", "sort_order", "is_active")
+    list_editable = ("sort_order", "is_active")
 
 
 @admin.register(FbiPricingSettings)

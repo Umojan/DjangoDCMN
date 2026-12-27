@@ -50,7 +50,8 @@ class FbiServicePackageSerializer(serializers.ModelSerializer):
 class FbiApostilleOrderSerializer(serializers.ModelSerializer):
     package = serializers.SlugRelatedField(
         slug_field='code',
-        queryset=FbiServicePackage.objects.all()
+        queryset=FbiServicePackage.objects.filter(is_active=True),
+        error_messages={'does_not_exist': 'This package is not available. Reload the page and choose another one.'},
     )
     shipping_option = serializers.SlugRelatedField(
         slug_field='code',

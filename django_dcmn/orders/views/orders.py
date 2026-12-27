@@ -124,7 +124,7 @@ class FbiOptionsView(APIView):
     """Get FBI Apostille options (packages, shipping, pricing)."""
     
     def get(self, request, format=None):
-        packages = FbiServicePackage.objects.values('id', 'code', 'label', 'price')
+        packages = FbiServicePackage.objects.filter(is_active=True).values('id', 'code', 'label', 'price')
         shipping = ShippingOption.objects.values('id', 'code', 'label', 'price')
         price_setting = FbiPricingSettings.objects.first()
         price_per_certificate = price_setting.price_per_certificate if price_setting else 25.00

@@ -23,6 +23,10 @@ class FbiServicePackage(models.Model):
     label = models.CharField(max_length=255)
     price = models.DecimalField(max_digits=7, decimal_places=2)
     sort_order = models.PositiveIntegerField(default=0, help_text='Lower number = shown first on frontend')
+    is_active = models.BooleanField(
+        default=True,
+        help_text='Off = not offered on the site. Turn a package off, do not delete it: its orders are deleted with it.',
+    )
 
     def __str__(self):
         return self.label
