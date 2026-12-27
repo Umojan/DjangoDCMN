@@ -108,7 +108,7 @@ class DemoCrm:
     def list_notes(self, module, record_id) -> list[dict]:
         return list(self._load()['notes'].get(f'{module}:{record_id}', []))
 
-    def create_contact(self, *, first_name: str, last_name: str, email: str) -> tuple[str, bool]:
+    def create_contact(self, *, first_name: str, last_name: str, email: str, phone: str = '') -> tuple[str, bool]:
         existing = self.search(CONTACTS_MODULE, f'(Email:equals:{zoho.criteria_value(email)})')
         if existing:
             return existing[0]['id'], False
@@ -117,7 +117,7 @@ class DemoCrm:
                              for record in records.values()) + 1)
         store['records'][CONTACTS_MODULE][contact_id] = {
             'id': contact_id, 'First_Name': first_name, 'Last_Name': last_name, 'Email': email,
-            'Full_Name': f'{first_name} {last_name}'.strip()}
+            'Full_Name': f'{first_name} {last_name}'.strip(), 'Phone': phone}
         self._save(store)
         return contact_id, True
 

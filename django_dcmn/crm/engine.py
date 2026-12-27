@@ -23,6 +23,7 @@ from quotes.models import QuoteLine
 from . import adoption, flags, leads, limits, messages, registry, schema, sources, tid, zoho
 from .alerts import alert_ops
 from .contacts import find_or_create
+from .facts import EMAIL
 from .models import EngineRequest, ServiceLink
 from .redact import payload_sha256, redact_result
 from .registry import KEY_FIELD, NO_TARGET, ServiceSpec, UnknownService
@@ -39,7 +40,10 @@ RETRY_DELAYS_S = (30, 120, 600, 1800, 3600, 7200, 14400, 28800)
 MAX_ATTEMPTS = len(RETRY_DELAYS_S)
 MAX_RETRY_AGE = timedelta(hours=24)
 INLINE_BUDGET_S = 6.0
-INLINE_CALLERS = ('zoho',)
+COMMENT_MAX = 500               # what a manager may add to the comments of a new card
+EMAIL_COMMENT_MAX = 1500        # the request itself, pasted from the email
+OVERRIDE_KEYS = ('stage', 'owner_id', 'comment_append', 'client')    # `client`: who wrote the email (facts.EMAIL)
+INLINE_CALLERS = ('zoho', 'gmail')
 WRITEBACK_COUNTDOWN_S = 3
 TOKEN_CACHE_KEY = zoho.TOKEN_CACHE_KEY   # the legacy token entry (orders.zoho_sync)
 POLL_URL = '/api/crm/v1/jobs/{job_id}/'
@@ -139,7 +143,8 @@ def _handle(request: EngineRequest, source, services: list[str], *, mode: str, t
     if mode not in MODES:
         return _refuse(request, 400, 'bad_mode', f'Unknown mode: {mode}.', started)
     try:
-        sources.check_allowed(request.source_module)
+        if not (isinstance(source, SourceRef) and source.kind == EMAIL):    # an email is no Zoho record
+            sources.check_allowed(request.source_module)
     except SourceNotAllowed:
         return _refuse(request, 403, 'source_not_allowed', messages.SOURCE_NOT_ALLOWED, started)
     if caller != 'system' and zoho.circuit_is_open():
@@ -395,10 +400,12 @@ def _prepare_create(call: _Call, link: ServiceLink, created: bool) -> dict:
         overrides = {}
     if options.get('create_new'):
         overrides['create_new'] = True
+    elif call.src.kind == EMAIL:            # "create anyway" is for one click: the next one is asked again
+        overrides.pop('create_new', None)
     if move:
         overrides['move'] = move
     if isinstance(options.get('overrides'), dict):
-        overrides.update({k: v for k, v in options['overrides'].items() if k in ('stage', 'owner_id', 'comment_append')})
+        overrides.update({k: v for k, v in options['overrides'].items() if k in OVERRIDE_KEYS})
     if not created or overrides != (link.overrides or {}):
         values = {'state': 'pending', 'overrides': overrides, 'next_attempt_at': None, 'lease_until': None,
                   'trigger': call.trigger[:40], 'caller': call.caller[:12], 'actor': call.actor,
@@ -556,7 +563,7 @@ def _answer(call: _Call, results: list[dict], started: float) -> EngineResult:
 
 def _error_field(link: ServiceLink) -> str:
     text = link.last_error or ''
-    if link.state == 'degraded' and text.startswith('blocked: '):
+    if text.startswith('blocked: '):
         return text.removeprefix('blocked: ').split(',')[0]
     if '(' in text and text.endswith(')'):
         return text[text.rindex('(') + 1:-1]
@@ -630,7 +637,12 @@ def lease(link_id: int) -> bool:
 
 def run_link(link_id: int, *, deadline: float | None = None) -> str:
     """Lease one link and adopt or create its record; returns the final link state."""
-    return _run(link_id, budget=limits.Budget(deadline))
+    state = _run(link_id, budget=limits.Budget(deadline))
+    if state == 'needs_decision':
+        from . import email_orders      # it imports this module
+
+        return email_orders.tell_on_card(link_id) or state
+    return state
 
 
 def _run(link_id: int, *, budget: limits.Budget, source: SourceRef | None = None) -> str:
@@ -766,7 +778,8 @@ def _create(link: ServiceLink, spec: ServiceSpec, facts, src: SourceRef, budget:
             moved_card: dict | None = None) -> None:
     _contact(link, facts, budget)
     overrides = link.overrides or {}
-    extra = [str(overrides['comment_append'])[:500]] if overrides.get('comment_append') else []
+    room = EMAIL_COMMENT_MAX if src.kind == EMAIL else COMMENT_MAX
+    extra = [str(overrides['comment_append'])[:room]] if overrides.get('comment_append') else []
     if spec.key == plan.APOSTILLE and plan.FBI in src.requested and moved_card is None:
         extra += _fbi_cards(link, facts, src, budget)
     payload = registry.build(spec, facts, source_kind=src.kind, key=link.external_key, extra_comments=extra,
@@ -836,9 +849,9 @@ def _with_dropped(comments: str, dropped: list[tuple[str, str]], limit: int) -> 
 
 
 def _degrade(link: ServiceLink, spec: ServiceSpec, blocked: list[str]) -> None:
-    # A move is not re-armed: when Zoho is fixed days later, the manager may have handled the lead another way.
-    moving = bool((link.overrides or {}).get('move'))
-    _save(link, state='failed' if moving else 'degraded', lease_until=None,
+    # Not re-armed: when Zoho is fixed days later, the manager may have handled the lead another way.
+    moving, from_email = bool((link.overrides or {}).get('move')), link.source_kind == EMAIL
+    _save(link, state='failed' if moving or from_email else 'degraded', lease_until=None,
           last_error=f'blocked: {",".join(blocked)}', last_error_code='schema_drift')
     logger.warning('engine_degraded link=%s module=%s fields=%s', link.pk, spec.module, ','.join(blocked))
     alert_ops('schema_drift', spec.module, f'Zoho schema drift: {spec.label} creates stopped',
@@ -846,6 +859,7 @@ def _degrade(link: ServiceLink, spec: ServiceSpec, blocked: list[str]) -> None:
               f'({link.request.ref if link.request else "no request"}). Nothing was created. '
               'Fix Zoho (or crm/registry.py by PR); ' + (
                   'then the manager moves the lead again.' if moving else
+                  'then the manager can make the order from the email again.' if from_email else
                   'the reconciler re-arms the link once validation passes.'))
 
 

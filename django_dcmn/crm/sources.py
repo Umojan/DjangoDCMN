@@ -7,8 +7,8 @@ from quotes.models import GAQL_MODULE, QuoteSubmission
 from quotes.plan import lead_line
 
 from . import flags, zoho
-from .facts import FORM_ORDER_LABELS, GAQL_REF_LABEL, SOURCE_FIELD_MAPS, Facts, from_form_order, from_quote, \
-    from_zoho_record, is_test_name, source_url, zoho_text
+from .facts import EMAIL, EMAIL_REF_LABEL, FORM_ORDER_LABELS, GAQL_REF_LABEL, SOURCE_FIELD_MAPS, Facts, from_email, \
+    from_form_order, from_quote, from_zoho_record, is_test_name, source_url, zoho_text
 from .models import ServiceSignal
 
 QR_KEY = re.compile(r'^dcmn:qr:(\d+)$')
@@ -41,8 +41,8 @@ class SourceNotFound(Exception):
 
 @dataclass
 class SourceRef:
-    kind: str               # quote | zoho | form
-    key: str                # qr:57 · rel:gaql:<id> · form:apostille:943
+    kind: str               # quote | zoho | form | gmail
+    key: str                # qr:57 · rel:gaql:<id> · form:apostille:943 · gm:<hash of the message and the contact>
     module: str
     record_id: str
     url: str
@@ -50,6 +50,7 @@ class SourceRef:
     requested: list[str]
     record: dict | None     # the record as read by `resolve`; None when built from Django
     quote: QuoteSubmission | None = field(default=None, repr=False)
+    client: dict = field(default_factory=dict, repr=False)   # an email only: {service, name, email, phone}
 
     @property
     def form_order(self) -> tuple[str, int] | None:
@@ -109,8 +110,18 @@ def for_quote(quote: QuoteSubmission, *, record: dict | None = None) -> SourceRe
                      requested, record, quote=quote)
 
 
+def for_email(key: str, contact_id: str, client: dict) -> SourceRef:
+    """The source of an order made from an email: the client as the manager confirmed it (no HTTP)."""
+    return SourceRef(EMAIL, key, 'Contacts', contact_id, '', EMAIL_REF_LABEL, [client['service']], None, client=client)
+
+
 def for_link(link, *, timeout: zoho.Timeout = zoho.DEFAULT_TIMEOUT) -> SourceRef:
-    """The source of an existing ServiceLink (a v5 quote from Django, anything else re-read from Zoho)."""
+    """The source of an existing ServiceLink (a v5 quote or an email from Django, anything else re-read from Zoho)."""
+    if link.source_kind == EMAIL:
+        client = (link.overrides or {}).get('client')
+        if not client:                      # purged after 90 days (crm.tasks.ops)
+            raise SourceNotFound(link.source_key)
+        return for_email(link.source_key, link.source_record_id, client)
     if link.source_kind == 'quote':
         quote = link.quote or QuoteSubmission.objects.get(pk=int(link.source_key.split(':')[1]))
         return for_quote(quote)
@@ -120,6 +131,8 @@ def for_link(link, *, timeout: zoho.Timeout = zoho.DEFAULT_TIMEOUT) -> SourceRef
 def facts_for(source: SourceRef, service_key: str) -> Facts:
     if source.kind == 'quote':
         return from_quote(source.quote, lead_line(source.quote.lines.all(), service_key), lead=service_key)
+    if source.kind == EMAIL:
+        return from_email(source.client, contact_id=source.record_id, key=source.key)
     if source.kind == 'form':
         order_type, order_id = source.form_order
         signal = ServiceSignal.objects.filter(source_key=source.key, service_key=service_key).first()
@@ -132,6 +145,8 @@ def is_test(source: SourceRef) -> bool:
     """The client name starts with "ZZ TEST": the CRM_ENGINE_TEST_ONLY gate of the engine and the panels."""
     if source.kind == 'quote' and source.quote is not None:
         return is_test_name(source.quote.full_name)
+    if source.kind == EMAIL:
+        return is_test_name(source.client.get('name'))
     field = SOURCE_FIELD_MAPS.get(source.module, {}).get('client_name', '')
     return is_test_name(zoho_text((source.record or {}).get(field)))   # FINGERPRINT/Notary: a Contacts lookup
 

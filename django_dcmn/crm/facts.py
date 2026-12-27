@@ -78,6 +78,8 @@ FORM_ORDER_LABELS = {
     'marriage': 'Marriage', 'i9': 'I-9', 'translation': 'Translation',
 }
 GAQL_REF_LABEL = 'Get A Quote record'
+EMAIL = 'gmail'             # the kind of source of an order a manager makes from an open email (crm.email_orders)
+EMAIL_REF_LABEL = 'Gmail'
 
 
 @dataclass
@@ -210,6 +212,25 @@ def _typed_from_lead(quote: QuoteSubmission, line: QuoteLine | None, lead: str |
         typed.update({name: c.language_name(answers[key]) for name, key in (('lang_from', 'from'), ('lang_to', 'to'))
                       if answers.get(key)})
     return typed
+
+
+# --- An email -----------------------------------------------------------------------------------------
+
+def from_email(client: dict, *, contact_id: str, key: str) -> Facts:
+    """Facts of an order a manager makes from an email: `client` is {service, name, email, phone} as confirmed, and
+    `own`, the email and phone of the chosen contact where they are others. New FBI clients are worked as apostille
+    leads, as the web quotes and the calls are (the FBI pipeline holds paid orders only)."""
+    typed = {}
+    if client.get('service') == plan.FBI:
+        typed = {'doc_kind': 'fbi_report', 'doc_label': c.APOSTILLE_DOC_LABELS['fbi_report'],
+                 'lead_label': 'Apostille (FBI)'}
+    return Facts(
+        client={'name': client.get('name'), 'email': client.get('email') or None, 'phone_e164': None,
+                'phone_raw': client.get('phone') or None, 'contact_id': contact_id, 'address': None,
+                'own': client.get('own') or {}},
+        attribution_id=None, quote=None, line=None, typed=typed,
+        source={'kind': EMAIL, 'key': key, 'module': 'Contacts', 'id': contact_id, 'url': None,
+                'ref_label': EMAIL_REF_LABEL, 'is_test': is_test_name(client.get('name'))})
 
 
 # --- Zoho records ------------------------------------------------------------------------------------

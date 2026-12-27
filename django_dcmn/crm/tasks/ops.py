@@ -18,13 +18,16 @@ from orders.zoho_errors import ZohoPermanentError, ZohoTransientError
 from quotes import flags as quote_flags
 from quotes.models import QuoteLine, QuoteRejection, QuoteSubmission
 from quotes.phone_match import followup_calls_on
+from quotes.plan import MOVED
 from quotes.render import ET
 
 from .. import flags, zoho
 from ..alerts import BEAT_HEARTBEAT_KEY, alert_ops
 from ..auth import ignored_tokens_on
+from ..facts import EMAIL
 from ..messages import trigger_word
 from ..models import EngineRequest, ServiceLink, ServiceSignal
+from ..redact import without_client
 from ..translation_capture import ignored_counts
 from .links import ORPHAN_CACHE_KEY
 
@@ -75,7 +78,7 @@ def prewarm_zoho_token() -> str:
 @shared_task(name='crm.tasks.purge_engine_pii')
 def purge_engine_pii() -> str:
     """Beat, daily 03:40 UTC: after 90 days null EngineRequest.result/ip, blank actor.email, blank candidate names
-    on terminal links and drop `*_raw` from evaluated or expired signals."""
+    and the client of an email on terminal links, and drop `*_raw` from evaluated or expired signals."""
     cutoff = timezone.now() - PII_RETENTION
     requests = 0
     old = EngineRequest.objects.filter(created_at__lt=cutoff).filter(
@@ -88,12 +91,14 @@ def purge_engine_pii() -> str:
         requests += 1
 
     links = 0
-    for link in ServiceLink.objects.filter(updated_at__lt=cutoff, state__in=TERMINAL_LINK_STATES).iterator():
+    finished = Q(state__in=TERMINAL_LINK_STATES) | Q(source_kind=EMAIL, state__in=(MOVED, 'needs_decision', 'degraded'))
+    for link in ServiceLink.objects.filter(finished, updated_at__lt=cutoff).iterator():
         candidates = [{**candidate, 'name': ''} if candidate.get('name') else candidate
                       for candidate in link.candidates or []]
         actor = {**link.actor, 'email': ''} if (link.actor or {}).get('email') else link.actor
-        if candidates != (link.candidates or []) or actor != link.actor:
-            ServiceLink.objects.filter(pk=link.pk).update(candidates=candidates, actor=actor)
+        overrides = without_client(link)
+        if candidates != (link.candidates or []) or actor != link.actor or overrides != (link.overrides or {}):
+            ServiceLink.objects.filter(pk=link.pk).update(candidates=candidates, actor=actor, overrides=overrides)
             links += 1
 
     signals = 0

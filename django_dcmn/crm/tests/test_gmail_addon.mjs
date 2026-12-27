@@ -28,7 +28,7 @@ function setup({sender = 'Example Customer <CLIENT@example.test>', to = 'Office 
                 response = {}, status = 200} = {}) {
   const requests = [];
   const context = {
-    CardService: new Proxy({OpenAs: {OVERLAY: 'OVERLAY'}}, {
+    CardService: new Proxy({OpenAs: {OVERLAY: 'OVERLAY'}, SelectionInputType: {DROPDOWN: 'DROPDOWN'}}, {
       get(target, key) {
         return key in target ? target[key] : () => cardBuilder(key);
       }
@@ -43,7 +43,8 @@ function setup({sender = 'Example Customer <CLIENT@example.test>', to = 'Office 
             if (to === null) { throw new Error('no access'); }
             return to;
           },
-          getReplyTo: () => replyTo
+          getReplyTo: () => replyTo,
+          getSubject: () => 'Birth certificate'
         };
       }
     },
@@ -283,6 +284,10 @@ test('every button has exactly one action', () => {
   const form = {first_name: 'Jane', last_name: 'Roe', email: 'jane@example.test'};
   const contact = {id: 'c', name: 'Jane Roe', record_url: 'https://crm.zoho.com/crm/org1/tab/Contacts/c'};
   const cards = [
+    setup({response: {...none, create_order: createOrder}}).context.onGmailMessage(event),
+    setup().context.newOrder(click(newClient)),
+    ...['created', 'exists', 'decide', 'running'].map(state => setup({response: made(state)})
+      .context.createOrder(click({messageId: 'message'}, orderForm))),
     setup({response: withOrders}).context.onGmailMessage(event),
     setup({response: withOrders}).context.chooseContact(click({contactId: 'a', orders: '1'})),
     setup({response: found}).context.onGmailMessage(event),
@@ -398,4 +403,147 @@ test('an appointment button for an order and for the contact, with our own link 
     records: [{...records[0], appointment_url: panel + '?module=Deals&id=1'}]};
   const refused = JSON.stringify(setup({response: foreign}).context.chooseContact(click({orders: '1'})));
   assert.doesNotMatch(refused, /[Aa]ppointment/);
+});
+
+const services = [{key: 'apostille', label: 'Apostille'}, {key: 'fbi', label: 'FBI (goes to Apostille)'}];
+const createOrder = {allowed: true, email: 'client@example.test', services};
+const newClient = {email: 'client@example.test', name: 'Doe, Jane', services: JSON.stringify(services)};
+const orderForm = {service: 'apostille', first_name: 'Jane', last_name: 'Doe', email: 'client@example.test',
+  phone: ' 202-555-0123 ', comment: 'Email subject: Birth certificate'};
+const order = {id: '9', module: 'Apostille_Services', module_label: 'Apostille Services', name: 'Jane Doe',
+  stage: 'New', record_url: 'https://crm.zoho.com/crm/org1/tab/CustomModule2/9', actionable: true,
+  invoice_url: panel + '?module=Apostille_Services&id=9&from=gmail',
+  appointment_url: booking + '?module=Apostille_Services&id=9&from=gmail'};
+
+function made(state) {
+  return {ok: true, state, message: 'What happened.', orders: state === 'running' ? [] : [order],
+    after: state === 'exists' ? '9' : ''};
+}
+
+function parametersOf(card, label) {
+  const button = textButtons(JSON.parse(JSON.stringify(card))).find(({calls}) =>
+    calls.some(([method, text]) => method === 'setText' && text === label));
+  const action = button.calls.find(([method]) => method === 'setOnClickAction')[1];
+  return Object.fromEntries(action.calls.map(([method, value]) => [method, value]));
+}
+
+test('a new order is offered for the client of the card', () => {
+  const unknown = setup({sender: '"Doe, Jane" <client@example.test>', response: {...none, create_order: createOrder}});
+  const fresh = parametersOf(unknown.context.onGmailMessage(event), 'Create Zoho Order');
+  assert.deepEqual(fresh, {setFunctionName: 'newOrder', setParameters: newClient});
+
+  const known = setup({response: {...found, create_order: createOrder}}).context.onGmailMessage(event);
+  assert.deepEqual(parametersOf(known, 'Create Zoho Order').setParameters, {
+    email: 'client@example.test', name: 'Example Customer', contactId: 'a', contactName: 'First customer',
+    services: JSON.stringify(services)
+  });
+
+  const byHand = {...none, create_order: {...createOrder, email: 'other@example.test'}};     // not the sender's name
+  const searched = setup({response: byHand}).context.findClient(click({}, {query: 'other@example.test'}));
+  assert.deepEqual(parametersOf(searched, 'Create Zoho Order').setParameters, {
+    email: 'other@example.test', services: JSON.stringify(services), query: 'other@example.test'
+  });
+});
+
+test('no order is offered while the client is not clear or orders are off', () => {
+  for (const response of [
+    none,                                                                       // a server without orders
+    {...none, create_order: {...createOrder, allowed: false}},
+    {...none, sender: null, create_order: {...createOrder, email: ''}},
+    {...withOrders, create_order: createOrder}                                  // two contacts, none chosen
+  ]) {
+    assert.doesNotMatch(JSON.stringify(setup({response}).context.onGmailMessage(event)), /Create Zoho Order/);
+  }
+});
+
+test('the form of a new order is filled from the email', () => {
+  const card = JSON.stringify(setup().context.newOrder(click(newClient)));
+  assert.match(card, /pushCard/);
+  assert.match(card, /"addItem","Choose a service","",true.*"addItem","FBI \(goes to Apostille\)","fbi",false/);
+  assert.match(card, /"setValue","Jane".*"setValue","Doe".*"setValue","client@example.test"/);
+  assert.match(card, /"setValue","Email subject: Birth certificate"/);
+  assert.match(card, /"setParameters",\{"messageId":"message"\}/);
+
+  const known = JSON.stringify(setup().context.newOrder(click({...newClient, contactId: 'a', contactName: 'A <b>'})));
+  assert.match(known, /Client: A &lt;b&gt;/);
+  assert.doesNotMatch(known, /First name|Last name/);
+  assert.match(known, /"setParameters",\{"contactId":"a","messageId":"message"\}/);
+});
+
+test('the order is sent as typed and shows what to do next', () => {
+  const run = setup({response: made('created')});
+  const card = JSON.stringify(run.context.createOrder(click({messageId: 'message'}, orderForm)));
+  assert.equal(run.requests[0].url, 'https://api.dcmobilenotary.net/api/billing/v1/gmail/order/');
+  assert.deepEqual(payloadOf(run), {
+    api_version: 'gm.v1', message_id: 'message', service: 'apostille', contact_id: '', first_name: 'Jane',
+    last_name: 'Doe', email: 'client@example.test', phone: '202-555-0123', comment: 'Email subject: Birth certificate'
+  });
+  assert.match(card, /What happened.*Apostille Services · Jane Doe · New.*Open in Zoho.*Add service/);
+  assert.match(card, /Create invoice.*Book appointment/);
+  assert.doesNotMatch(card, /anyway|Check again|Back to the client/);
+});
+
+test('an order that is there already is shown, and one more is made only on a second yes', () => {
+  for (const [state, after] of [['decide', ''], ['exists', '9']]) {
+    const first = setup({response: made(state)});
+    const card = first.context.createOrder(click({messageId: 'message', contactId: 'a'}, orderForm));
+    assert.match(JSON.stringify(card), /Jane Doe.*Create a new order anyway.*Back to the client/);
+    const {setFunctionName, setParameters} = parametersOf(card, 'Create a new order anyway');
+    assert.equal(setFunctionName, 'createOrder');
+    const second = setup({response: made('created')});
+    second.context.createOrder(click(setParameters));
+    assert.deepEqual(payloadOf(second), {...payloadOf(first), check: false, create_new: true, after});
+  }
+});
+
+test('a slow order is asked for again with the same answers', () => {
+  const first = setup({response: made('running')});
+  const card = first.context.createOrder(click({messageId: 'message'}, orderForm));
+  const second = setup({response: made('created')});
+  second.context.createOrder(click(parametersOf(card, 'Check again').setParameters));
+  assert.deepEqual(payloadOf(second), {...payloadOf(first), check: true});
+});
+
+test('an order that waits for another one is asked for again as a new one', () => {
+  const first = setup({response: made('busy')});
+  const card = first.context.createOrder(click({messageId: 'message'}, orderForm));
+  const second = setup({response: made('created')});
+  second.context.createOrder(click(parametersOf(card, 'Check again').setParameters));
+  assert.deepEqual(payloadOf(second), {...payloadOf(first), check: false});
+});
+
+test('the way back leads to the client the order was for', () => {
+  const query = 'other@example.test';
+  const form = setup().context.newOrder(click({...newClient, contactId: 'b', query}));
+  const {setParameters} = parametersOf(form, 'Create order');
+  assert.deepEqual(setParameters, {contactId: 'b', messageId: 'message', query});
+  const slow = setup({response: made('running')}).context.createOrder(click(setParameters, orderForm));
+  const asked = setup({response: made('decide')})
+    .context.createOrder(click(parametersOf(slow, 'Check again').setParameters));
+  for (const card of [slow, asked]) {
+    assert.deepEqual(parametersOf(card, 'Back to the client'), {
+      setFunctionName: 'chooseContact', setParameters: {contactId: 'b', query, orders: '1'}
+    });
+  }
+});
+
+test('nothing the manager typed is cut without a word', () => {
+  const comment = 'x'.repeat(1499) + '😀 the deadline is Friday';
+  const run = setup({response: made('created')});
+  run.context.createOrder(click({messageId: 'message'}, {...orderForm, comment}));
+  assert.equal(payloadOf(run).comment, comment);      // the server says when it is too long
+});
+
+test('a form that is not complete, or a refusal, keeps the form', () => {
+  for (const [changes, text] of [[{service: ''}, /Choose a service/], [{last_name: ''}, /last name/],
+    [{email: ''}, /email/]]) {
+    const run = setup();
+    const form = {...orderForm, ...changes};
+    assert.match(JSON.stringify(run.context.createOrder(click({messageId: 'message'}, form))), text);
+    assert.equal(run.requests.length, 0);
+  }
+  const run = setup({status: 409, response: {ok: false, message: 'This is not a client address.'}});
+  const refused = JSON.stringify(run.context.createOrder(click({messageId: 'message'}, orderForm)));
+  assert.match(refused, /setNotification.*not a client address/);
+  assert.doesNotMatch(refused, /updateCard/);
 });

@@ -61,6 +61,79 @@ function createClient(event) {
     .setNavigation(CardService.newNavigation().popToRoot().updateCard(newCard_().addSection(section).build())).build();
 }
 
+// The form of a new order. For a client who is in Zoho already only the order is asked.
+function newOrder(event) {
+  const {email, name, contactId, contactName, services, query} = event?.commonEventObject?.parameters || {};
+  const messageId = event?.gmail?.messageId;
+  const choices = parse_(services || '');
+  if (!messageId || !Array.isArray(choices)) {
+    return notify_('Reopen the message to create an order.');
+  }
+  const section = CardService.newCardSection().setHeader('New Zoho order');
+  const list = CardService.newSelectionInput().setType(CardService.SelectionInputType.DROPDOWN)
+    .setFieldName('service').setTitle('Service').addItem('Choose a service', '', true);
+  choices.forEach(({key, label}) => list.addItem(label, key, false));
+  section.addWidget(list);
+  if (contactId) {
+    section.addWidget(paragraph_('Client: ' + (contactName || 'Unnamed contact')));
+  } else {
+    const {first, last} = splitName_(name);
+    section.addWidget(textInput_('first_name', 'First name', first));
+    section.addWidget(textInput_('last_name', 'Last name', last));
+  }
+  section.addWidget(textInput_('email', 'Email', email || ''));
+  section.addWidget(textInput_('phone', 'Phone (optional)', ''));
+  section.addWidget(textInput_('comment', 'Comment (optional)', subject_(event)).setMultiline(true));
+  section.addWidget(actionButton_('Create order', 'createOrder', given_({contactId, messageId, query})));
+  return CardService.newActionResponseBuilder()
+    .setNavigation(CardService.newNavigation().pushCard(newCard_().addSection(section).build())).build();
+}
+
+// From the form, or again with the same answers: `payload` holds them. The server never makes the same order twice.
+function createOrder(event) {
+  const {contactId, messageId, payload, query} = event?.commonEventObject?.parameters || {};
+  const order = parse_(payload || '') || {
+    api_version: 'gm.v1',
+    message_id: messageId,
+    service: formValue_(event, 'service'),
+    contact_id: contactId || '',
+    first_name: formValue_(event, 'first_name'),
+    last_name: formValue_(event, 'last_name'),
+    email: formValue_(event, 'email'),
+    phone: formValue_(event, 'phone'),
+    comment: formValue_(event, 'comment')
+  };
+  if (!order.service) {
+    return notify_('Choose a service.');
+  }
+  if (!order.contact_id && (!order.last_name || !order.email)) {
+    return notify_('Enter the last name and the email.');
+  }
+  const answer = callApi_('gmail/order/', order, BILLING_API_ROOT);
+  if (!answer.ok || !Array.isArray(answer.orders)) {
+    return notify_(responseMessage_(answer, 'create the order'));
+  }
+  return CardService.newActionResponseBuilder()
+    .setNavigation(CardService.newNavigation().popToRoot().updateCard(orderCard_(answer, order, query))).build();
+}
+
+// `query`: how the client was found by hand, for the way back to the same client.
+function orderCard_(answer, order, query) {
+  const section = CardService.newCardSection().setHeader('Zoho order').addWidget(paragraph_(answer.message));
+  answer.orders.forEach(record => addRecord_(section, record));
+  if (answer.state !== 'created') {
+    const waiting = ['running', 'busy'].includes(answer.state);     // busy: this order is not started yet
+    const next = waiting
+      ? {...order, check: answer.state === 'running'}
+      : {...order, check: false, create_new: true, after: answer.after || ''};
+    section.addWidget(actionButton_(waiting ? 'Check again' : 'Create a new order anyway', 'createOrder',
+      given_({payload: JSON.stringify(next), query})));
+    section.addWidget(actionButton_('Back to the client', 'chooseContact',
+      given_({contactId: order.contact_id, query, orders: '1'})));
+  }
+  return newCard_().addSection(section).build();
+}
+
 function openServicePanel(event) {
   const {module, id} = event?.commonEventObject?.parameters || {};
   if (!module || !id) {
@@ -104,6 +177,17 @@ function loadContext_(event, state) {
 
 function failure_(text) {
   return {card: messageCard_(text), error: text};
+}
+
+// The first line of a new order's comment, which the manager may change.
+function subject_(event) {
+  try {
+    GmailApp.setCurrentMessageAccessToken(event.gmail.accessToken);
+    const subject = GmailApp.getMessageById(event.gmail.messageId).getSubject();
+    return subject ? 'Email subject: ' + Array.from(String(subject)).slice(0, 300).join('') : '';
+  } catch (_) {
+    return '';
+  }
 }
 
 // From, Reply-To and To of the message: the metadata scope only, never its text.
@@ -246,9 +330,12 @@ function invoiceButton_(label, url) {
 }
 
 // The parameters of a button: strings only, and only the ones that are set.
+function given_(values) {
+  return Object.fromEntries(Object.entries(values).filter(([, value]) => value));
+}
+
 function state_(state, changes) {
-  const next = {contactId: state.contactId, orders: state.orders, query: state.query, ...changes};
-  return Object.fromEntries(Object.entries(next).filter(([, value]) => value));
+  return given_({contactId: state.contactId, orders: state.orders, query: state.query, ...changes});
 }
 
 function contextCard_(answer, state, senderName) {
@@ -264,6 +351,9 @@ function contextCard_(answer, state, senderName) {
   const section = CardService.newCardSection().setHeader('Zoho contact');
   if (selected) {
     addContact_(section, selected);
+    addNewOrder_(section, answer, {
+      name: senderName, contactId: String(selected.id), contactName: selected.name, query: state.query
+    });
     if (contacts.length > 1) {
       section.addWidget(actionButton_('Choose another contact', 'chooseContact', state_(state, {contactId: ''})));
     }
@@ -280,7 +370,7 @@ function contextCard_(answer, state, senderName) {
       : 'No Zoho contact is linked to these orders.'));
   } else {
     section.addWidget(paragraph_(notFound_(answer, state)));
-    addSearch_(section, answer, senderName);
+    addSearch_(section, answer, senderName, state.query);
   }
   const unread = partial && !contacts.length && !records.length;   // not the same as no orders: a button to try again
   if ((!answer.orders || unread) && (selected || (!contacts.length && (answer.sender || state.query)))) {
@@ -308,7 +398,7 @@ function contextCard_(answer, state, senderName) {
     }
     if (noContact) {
       const search = CardService.newCardSection();
-      addSearch_(search, answer, senderName);
+      addSearch_(search, answer, senderName, state.query);
       card.addSection(search);
     }
   }
@@ -347,11 +437,23 @@ function notFound_(answer, state) {
   return what + ' matches ' + searched + '.';
 }
 
-// No contact was found: a search by hand, and a new contact for a sender that is a client address.
-function addSearch_(section, answer, senderName) {
+// The new order is for the client of this card: the chosen contact, or the address that has none.
+function addNewOrder_(section, answer, {name, contactId, contactName, query}) {
+  const {allowed, email, services} = answer.create_order || {};
+  if (allowed && Array.isArray(services) && (contactId || email)) {
+    section.addWidget(actionButton_('Create Zoho Order', 'newOrder', given_({
+      email, name: email === answer.sender ? name : '', contactId, contactName, query,
+      services: JSON.stringify(services)
+    })));
+  }
+}
+
+// No contact was found: a search by hand, and a new order or contact for a client address.
+function addSearch_(section, answer, senderName, query) {
   const create = answer.create_contact || {};
   section.addWidget(textInput_('query', 'Find by email or Zoho link', ''));
   section.addWidget(actionButton_('Find', 'findClient', {}));
+  addNewOrder_(section, answer, {name: senderName, query});
   if (answer.sender && create.allowed) {
     section.addWidget(actionButton_('Create Zoho contact', 'confirmNewClient', {
       email: answer.sender, name: senderName

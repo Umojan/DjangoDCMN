@@ -9,6 +9,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from crm.models import EngineRequest, ServiceLink, ServiceSignal
+from crm.redact import without_client
 from orders.models import Track
 
 from .. import contract as c
@@ -68,7 +69,7 @@ def erase_quote_pii(quote: QuoteSubmission) -> None:
         )
         for line in QuoteLine.objects.filter(quote=quote):
             _erase_line(line)
-        _erase_tracks(quote)
+        _erase_tracks(Q(source_key=f'qr:{quote.pk}') | Q(quote=quote), f'qr:{quote.pk}')
         _erase_crm_rows(
             Q(source_key=f'qr:{quote.pk}') | Q(quote=quote) | _record_q(quote.zoho_record_id),
             Q(source_key=f'qr:{quote.pk}') | _record_q(quote.zoho_record_id),
@@ -89,11 +90,10 @@ def _erase_line(line: QuoteLine) -> None:
     line.save(update_fields=['answers', 'answers_raw', 'summary_server', 'summary_client'])
 
 
-def _erase_tracks(quote: QuoteSubmission) -> None:
-    """The engine's silent Track rows of this quote keep the service and stage, not the client's name/email."""
-    tids = [tid for tid in ServiceLink.objects.filter(Q(source_key=f'qr:{quote.pk}') | Q(quote=quote))
-            .values_list('tracking_id', flat=True) if tid]
-    for track in Track.objects.filter(Q(tid__in=tids) | Q(data__source_key=f'qr:{quote.pk}')):
+def _erase_tracks(links: Q, *source_keys: str) -> None:
+    """The engine's silent Track rows of these links keep the service and stage, not the client's name/email."""
+    tids = [tid for tid in ServiceLink.objects.filter(links).values_list('tracking_id', flat=True) if tid]
+    for track in Track.objects.filter(Q(tid__in=tids) | Q(data__source_key__in=source_keys)):
         data = dict(track.data or {})
         if data.get('name') or data.get('email'):
             track.data = {**data, 'name': '', 'email': ''}
@@ -108,6 +108,7 @@ def erase_zoho_record(record_id: str) -> int:
         erased += 1
     source = Q(source_key=f'rel:gaql:{record_id}') | _record_q(record_id)
     with transaction.atomic():
+        _erase_tracks(source, *ServiceLink.objects.filter(source).values_list('source_key', flat=True))
         erased += _erase_crm_rows(source, source, source)
     logger.info('zoho_record_pii_erased rows=%s', erased)
     return erased
@@ -118,12 +119,14 @@ def _record_q(record_id: str) -> Q:
 
 
 def _erase_crm_rows(links: Q, requests: Q, signals: Q) -> int:
-    """ServiceLink `candidates[].name` + `actor.email`; EngineRequest `result`/`actor`/`ip`; signal `*_raw`."""
+    """ServiceLink `candidates[].name`, `actor.email` and the client of an email; EngineRequest `result`/`actor`/`ip`;
+    signal `*_raw`."""
     count = 0
     for link in ServiceLink.objects.filter(links):
         link.candidates = [{**item, 'name': ''} if isinstance(item, dict) else item for item in link.candidates or []]
         link.actor = {**(link.actor or {}), 'email': ''} if link.actor else {}
-        link.save(update_fields=['candidates', 'actor', 'updated_at'])
+        link.overrides = without_client(link)
+        link.save(update_fields=['candidates', 'actor', 'overrides', 'updated_at'])
         count += 1
     count += EngineRequest.objects.filter(requests).update(result=None, actor={}, ip=None)
     for signal in ServiceSignal.objects.filter(signals):

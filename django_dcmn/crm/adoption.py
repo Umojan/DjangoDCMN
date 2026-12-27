@@ -7,15 +7,16 @@ Only steps 1–4 can adopt automatically; 5–6 (and 3–4 with ENGINE_ADOPTION=
 
 import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 from django.utils import timezone
 
+from quotes import plan
 from quotes.models import GAQL_MODULE
 
 from . import flags, registry, schema, zoho
-from .facts import Facts
+from .facts import EMAIL, Facts
 from .limits import Budget
 from .models import ServiceLink
 from .registry import CLOSED_STAGE_PATTERN, COPY_RULE_IDS, KEY_FIELD, ServiceSpec
@@ -26,6 +27,7 @@ WEB_QUOTE_REQUEST = 'Web Quote Request'
 PHONE_CALL_RECEIVED = 'Phone Call Received'
 COPY_WINDOW_S = 120
 SEARCH_PER_PAGE = 20
+SEARCH_LAG = timedelta(minutes=30)      # a new record is searchable in seconds as a rule
 DONE_STATES = ('created', 'adopted')
 
 
@@ -78,10 +80,11 @@ def _candidate(spec: ServiceSpec, record: dict, match: str, created_name: str) -
     }
 
 
-def _linked_elsewhere(link, module: str, record_ids: list[str]) -> set[str]:
-    return set(ServiceLink.objects.filter(target_module=module, target_record_id__in=record_ids,
-                                          state__in=DONE_STATES).exclude(pk=link.pk)
-               .values_list('target_record_id', flat=True))
+def _linked_elsewhere(link, module: str, record_ids: list[str], *, emails: bool = True) -> set[str]:
+    """The records another link holds. `emails=False`: a card made from an email is as open as one made by hand."""
+    links = ServiceLink.objects.filter(target_module=module, target_record_id__in=record_ids,
+                                       state__in=DONE_STATES).exclude(pk=link.pk)
+    return set((links if emails else links.exclude(source_kind=EMAIL)).values_list('target_record_id', flat=True))
 
 
 def _phone_formats(client: dict) -> list[str]:
@@ -99,8 +102,9 @@ def _phone_formats(client: dict) -> list[str]:
 
 
 def _client_criteria(spec: ServiceSpec, facts: Facts, every: bool = False) -> str | None:
-    """Zoho search criteria for this client's records: email (I-9: phone). `every`: both, as a caller has no email."""
-    pairs = []
+    """Zoho search criteria for this client's records: email (I-9: phone). `every`: both, as a caller has no email. For
+    an order from an email also the contact: its other cards may have another address (checked live 2026-12-28)."""
+    pairs = [(spec.contact_lookup, facts.client.get('contact_id'))] if facts.source.get('kind') == EMAIL else []
     if every or spec.search_by != 'phone':
         pairs += [(name, facts.client.get('email')) for name in spec.client.emails]
     if every or spec.search_by == 'phone':
@@ -210,9 +214,31 @@ def _not_an_fbi_check(spec: ServiceSpec, record: dict) -> bool:
     return spec.key == 'fbi' and key.startswith('dcmn:') and key.split('#', 1)[0].rsplit(':', 1)[-1] != 'fbi'
 
 
-def _is_open_recent(spec: ServiceSpec, record: dict, created_name: str) -> bool:
+def _own_records(spec: ServiceSpec, facts: Facts, budget: Budget) -> list[dict]:
+    """The records with the contact's own email or phone, when the order has others: many have no linked contact."""
+    own = facts.client.get('own')
+    if not own:
+        return []
+    client = {'email': own.get('email'), 'phone_e164': None, 'phone_raw': own.get('phone')}
+    return _search_client(spec, replace(facts, client=client), budget, every=True)
+
+
+def _made_from_emails(link, spec: ServiceSpec, contact_id: str, found: list[dict], budget: Budget) -> list[dict]:
+    """The cards made from other emails of this contact a moment ago, which Zoho's search may not show yet."""
+    known = {str(record.get('id')) for record in found}
+    fresh = ServiceLink.objects.filter(
+        source_kind=EMAIL, source_record_id=contact_id, target_module=spec.module, state__in=DONE_STATES,
+        done_at__gte=timezone.now() - SEARCH_LAG).exclude(pk=link.pk).values_list('target_record_id', flat=True)
+    records = [zoho.get(spec.module, record_id, timeout=budget.timeout())
+               for record_id in fresh if record_id not in known]
+    return [record for record in records if record]
+
+
+def _is_open_recent(spec: ServiceSpec, record: dict, created_name: str, any_age: bool = False) -> bool:
     if CLOSED_STAGE_PATTERN.search(str(record.get(spec.stage_field) or '')):
         return False
+    if any_age:
+        return True
     created = parse_time(record.get(created_name))
     return created is None or created >= timezone.now() - timedelta(days=flags.intake_candidate_days())
 
@@ -220,12 +246,18 @@ def _is_open_recent(spec: ServiceSpec, record: dict, created_name: str) -> bool:
 def candidates_for(link, spec: ServiceSpec, facts: Facts, source, budget: Budget,
                    found: list[dict] | None = None, every: bool = False) -> list[dict]:
     """Steps 5–6: phone-lead records and open records of the same client (never adopted automatically). `every`:
-    also the cards of the client's other quotes and orders (where a manager may move a lead to)."""
+    also the cards of the client's other quotes and orders (where a manager may move a lead to). For an order made from
+    an email the manager is asked about each open card, however old."""
+    from_email = source.kind == EMAIL
+    every = every or from_email
     created_name = created_field(spec.module)
     items = _phone_lead_candidates(link, spec, source, budget, created_name)
     found = _search_client(spec, facts, budget, every) if found is None else found
+    if from_email:
+        found = found + _own_records(spec, facts, budget)
+        found = found + _made_from_emails(link, spec, source.record_id, found, budget)
     seen = {item['id'] for item in items}
-    linked = _linked_elsewhere(link, spec.module, [str(r.get('id')) for r in found]) if found else set()
+    linked = _linked_elsewhere(link, spec.module, [str(r.get('id')) for r in found], emails=False) if found else set()
     for record in found:
         record_id = str(record.get('id'))
         if record_id in seen or record.get(KEY_FIELD) == link.external_key:
@@ -233,7 +265,7 @@ def candidates_for(link, spec: ServiceSpec, facts: Facts, source, budget: Budget
         if record.get(spec.stage_field) == PHONE_CALL_RECEIVED:
             items.append(_candidate(spec, record, 'phone_lead', created_name))
         elif (every or record_id not in linked and not _not_an_fbi_check(spec, record)) \
-                and _is_open_recent(spec, record, created_name):
+                and _is_open_recent(spec, record, created_name, any_age=from_email):
             items.append(_candidate(spec, record, 'same_client', created_name))
         seen.add(record_id)
     return items
@@ -289,6 +321,8 @@ def find_existing(link, spec: ServiceSpec, facts: Facts, source, *, budget: Budg
     if create_new:
         return None
     items = candidates_for(link, spec, facts, source, budget, found=found)
+    if source.kind == EMAIL and plan.FBI in source.requested:   # made as an apostille lead, but it may be there already
+        items += candidates_for(link, registry.get(plan.FBI), facts, source, budget)
     return Candidates(items) if items else None
 
 

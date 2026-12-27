@@ -24,7 +24,7 @@ class ZohoPort(Protocol):
 
     def list_notes(self, module, record_id) -> list[dict]: ...
 
-    def create_contact(self, *, first_name: str, last_name: str, email: str) -> tuple[str, bool]: ...
+    def create_contact(self, *, first_name: str, last_name: str, email: str, phone: str = '') -> tuple[str, bool]: ...
 
 
 class CrmPort:
@@ -46,11 +46,13 @@ class CrmPort:
     def list_notes(self, module, record_id) -> list[dict]:
         return zoho.list_notes(module, record_id)
 
-    def create_contact(self, *, first_name: str, last_name: str, email: str) -> tuple[str, bool]:
+    def create_contact(self, *, first_name: str, last_name: str, email: str, phone: str = '') -> tuple[str, bool]:
         """(contact id, created). The caller searched first; an existing Contact is never changed (N12)."""
         record = {'Last_Name': last_name[:LAST_NAME_MAX], 'Email': email}
         if first_name:
             record['First_Name'] = first_name[:FIRST_NAME_MAX]
+        if phone:
+            record['Phone'] = phone
         try:
             body = zoho.zoho_call('POST', CONTACTS_MODULE, json={'data': [record], 'trigger': []})
             return zoho.result_id(body, 'POST', CONTACTS_MODULE), True

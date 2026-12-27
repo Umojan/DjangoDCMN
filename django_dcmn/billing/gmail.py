@@ -1,11 +1,12 @@
 """The invoice part of the Gmail sidebar (DESIGN §7.1).
 
-The sidebar only finds the client and gives links to the panel, where a person signs in. The one write is a new
-Zoho contact, on a confirm card; an existing contact is never changed.
+The sidebar only finds the client and gives links to the panel, where a person signs in. It writes a new Zoho contact,
+on a confirm card, and a new order (`gmail_orders`); an existing contact is never changed.
 """
 
 import logging
 import re
+from dataclasses import dataclass
 from email.utils import getaddresses
 
 from django.conf import settings
@@ -15,7 +16,7 @@ from django.core.validators import validate_email
 from rest_framework import serializers
 from rest_framework.response import Response
 
-from crm import zoho
+from crm import email_orders, zoho
 from crm.api_views import Refusal, _bad_request
 from crm.facts import SOURCE_FIELD_MAPS, is_test_name, zoho_text
 from crm.gmail_auth import GmailIdentityThrottle
@@ -34,6 +35,7 @@ from .zoho_port import CONTACTS_MODULE, FIRST_NAME_MAX, LAST_NAME_MAX, get_port
 logger = logging.getLogger(__name__)
 
 ORIGIN = 'gmail'
+CONTACT_FIELDS = ['Full_Name', 'Email', 'Phone', 'Mobile']
 LEADS_MODULE = 'Leads'   # website chats: a person, never an order
 NO_REPLY = re.compile(r'(?i)(?:^|[-_.+])(?:no|do[-_.]?not)[-_.]?reply(?:$|[-_.+\d])'
                       r'|^(?:notifications?|notify|alerts|mailer-daemon|postmaster|bounces?)(?:$|[-_+\d])')
@@ -229,10 +231,14 @@ class BillingGmailContextView(GmailContextView):
         if found is None:
             return self.unavailable()
         refusal = contact_refusal(self.policy, sender or '')
+        searched = data['query'].strip().lower()        # the client searched by hand is not the sender of the email
+        client = (searched if _is_email(searched) and is_client(searched) else '') if searched else sender or ''
         return Response({'ok': True, 'api_version': API_VERSION, 'sender': sender, **found,
                          'invoices': invoices_state(self.policy),
                          'create_contact': {'allowed': bool(sender) and refusal is None,
-                                            'message': refusal.message if sender and refusal else ''}})
+                                            'message': refusal.message if sender and refusal else ''},
+                         'create_order': {'allowed': email_orders.enabled(), 'email': client,
+                                          'services': email_orders.choices()}})
 
     def of_email(self, email: str, *, orders: bool) -> dict | None:
         """None: Zoho answered nothing at all."""
@@ -313,58 +319,80 @@ class BillingGmailContactView(GmailAPIView):
         if not body.is_valid():
             return Response(_bad_request(body.errors), status=400)
         data = body.validated_data
-        policy = BillingGmailPolicy()
+        policy, email = BillingGmailPolicy(), data['email'].lower()
         try:
-            contact_id, name, created = self.find_or_create(
-                request, policy, data['email'].lower(), ' '.join(data['first_name'].split()),
-                ' '.join(data['last_name'].split()))
+            refusal = contact_refusal(policy, email)
+            if refusal:
+                raise refusal
+            contact = find_or_create_contact(request, policy, email=email, first=data['first_name'],
+                                             last=data['last_name'], test_only=policy.test_only)
         except Refusal as refusal:
             return Response(refusal.body(), status=refusal.http_status)
         return Response({
-            'ok': True, 'created': created, 'contact': {
-                'id': contact_id, 'name': name, 'record_url': zoho.record_url(CONTACTS_MODULE, contact_id)},
-            **policy.contact_flags(contact_id, name)})
-
-    def find_or_create(self, request, policy: BillingGmailPolicy, email: str, first: str, last: str
-                       ) -> tuple[str, str, bool]:
-        """(contact id, name, created). Not a single write when a contact has this email."""
-        refusal = contact_refusal(policy, email)
-        if refusal:
-            raise refusal
-        if not is_client(email):
-            raise Refusal(409, 'not_client', messages.NOT_CLIENT)
-        port = get_port()
-        try:
-            rows = port.search(CONTACTS_MODULE, f'(Email:equals:{zoho.criteria_value(email)})',
-                               fields=['Full_Name', 'Email'], timeout=sources.PANEL_TIMEOUT)
-        except (zoho.ZohoTransient, zoho.ZohoPermanent):
-            raise Refusal(503, 'zoho_down', messages.ZOHO_DOWN) from None
-        # Zoho's equals can return similar addresses.
-        matches = [row for row in rows if str(row.get('Email') or '').casefold() == email]
-        if len(matches) > 1:
-            raise Refusal(409, 'several_contacts', messages.SEVERAL_CONTACTS)
-        if matches:
-            return *_existing(policy, matches[0]), False
-        name = f'{first} {last}'.strip()
-        if policy.test_only and not is_test_name(name):
-            raise Refusal(409, 'test_only', messages.TEST_NAME)
-        try:
-            contact_id, created = port.create_contact(first_name=first, last_name=last, email=email)
-            audit.record('contact_created', caller='gmail', ip=client_ip(request),
-                         actor={'kind': 'gmail', 'gmail_actor_id': request.user.actor_id},
-                         data={'contact_id': contact_id, 'created': created})
-            cache.delete(lookup_key(policy, (CONTACTS_MODULE,), email))   # it says that there is none
-            if created:
-                return contact_id, name, True
-            existing = port.get(CONTACTS_MODULE, contact_id, fields=['Full_Name'], timeout=sources.PANEL_TIMEOUT)
-        except (zoho.ZohoTransient, zoho.ZohoPermanent) as exc:
-            logger.warning('billing_gmail_contact_failed code=%s', exc.code)
-            raise Refusal(503, 'zoho_down', messages.ZOHO_DOWN_CREATING) from None
-        return *_existing(policy, {**(existing or {}), 'id': contact_id}), False
+            'ok': True, 'created': contact.created, 'contact': {
+                'id': contact.id, 'name': contact.name, 'record_url': zoho.record_url(CONTACTS_MODULE, contact.id)},
+            **policy.contact_flags(contact.id, contact.name)})
 
 
-def _existing(policy: BillingGmailPolicy, row: dict) -> tuple[str, str]:
-    name = ' '.join(str(row.get('Full_Name') or '').split())
-    if policy.test_only and not is_test_name(name):
+@dataclass(frozen=True)
+class Contact:
+    id: str
+    name: str
+    email: str = ''
+    phone: str = ''
+    created: bool = False
+
+
+def read_contact(row: dict) -> Contact:
+    return Contact(id=str(row['id']), name=' '.join(str(row.get('Full_Name') or '').split()),
+                   email=str(row.get('Email') or '').strip().lower(),
+                   phone=str(row.get('Phone') or row.get('Mobile') or '').strip())
+
+
+def find_or_create_contact(request, policy: BillingGmailPolicy, *, email: str, first: str, last: str,
+                           test_only: bool, phone: str = '') -> Contact:
+    """The Zoho contact with this email, or a new one. Not a single write when a contact has it."""
+    if not is_client(email):
+        raise Refusal(409, 'not_client', messages.NOT_CLIENT)
+    first, last = ' '.join(first.split()), ' '.join(last.split())
+    port = get_port()
+    try:
+        rows = port.search(CONTACTS_MODULE, f'(Email:equals:{zoho.criteria_value(email)})',
+                           fields=CONTACT_FIELDS, timeout=sources.PANEL_TIMEOUT)
+    except (zoho.ZohoTransient, zoho.ZohoPermanent):
+        raise Refusal(503, 'zoho_down', messages.ZOHO_DOWN) from None
+    # Zoho's equals can return similar addresses.
+    matches = [row for row in rows if str(row.get('Email') or '').casefold() == email]
+    if len(matches) > 1:
+        raise Refusal(409, 'several_contacts', messages.SEVERAL_CONTACTS)
+    if matches:
+        return _existing(matches[0], test_only)
+    name = f'{first} {last}'.strip()
+    if test_only and not is_test_name(name):
+        raise Refusal(409, 'test_only', messages.TEST_NAME)
+    try:
+        contact_id, created = port.create_contact(first_name=first, last_name=last, email=email, phone=phone)
+        audit.record('contact_created', caller='gmail', ip=client_ip(request),
+                     actor={'kind': 'gmail', 'gmail_actor_id': request.user.actor_id},
+                     data={'contact_id': contact_id, 'created': created})
+        cache.delete(lookup_key(policy, (CONTACTS_MODULE,), email))   # it says that there is none
+        if created:
+            return Contact(contact_id, name, email, phone, created=True)
+        existing = port.get(CONTACTS_MODULE, contact_id, fields=CONTACT_FIELDS, timeout=sources.PANEL_TIMEOUT)
+    except zoho.ZohoPermanent as exc:       # the same try would fail again
+        logger.warning('billing_gmail_contact_refused code=%s field=%s', exc.code, exc.field)
+        if exc.field in ('Phone', 'Email'):
+            message = messages.BAD_PHONE if exc.field == 'Phone' else messages.BAD_EMAIL
+            raise Refusal(400, f'bad_{exc.field.lower()}', message) from None
+        raise Refusal(409, 'zoho_refused', messages.ZOHO_REFUSED.format(code=exc.code)) from None
+    except zoho.ZohoTransient as exc:
+        logger.warning('billing_gmail_contact_failed code=%s', exc.code)
+        raise Refusal(503, 'zoho_down', messages.ZOHO_DOWN_CREATING) from None
+    return _existing({**(existing or {}), 'id': contact_id}, test_only)
+
+
+def _existing(row: dict, test_only: bool) -> Contact:
+    contact = read_contact(row)
+    if test_only and not is_test_name(contact.name):
         raise Refusal(409, 'test_only', messages.TEST_CONTACT)
-    return str(row['id']), name
+    return contact

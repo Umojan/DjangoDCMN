@@ -106,6 +106,8 @@ def _unescape(value: str) -> str:
 def _same(module: str, name: str, stored, value: str) -> bool:
     """Zoho compares the digits of a phone field, with or without +1; the one of Embassy is a text field (checked live
     2026-12-23)."""
+    if isinstance(stored, dict):        # a lookup is searched by the id of its record (checked live 2026-12-28)
+        return stored.get('id') == value
     if 'Phone' in name and stored and module != 'Embassy_Legalization':
         return re.sub(r'\D', '', stored)[-10:] == re.sub(r'\D', '', value)[-10:]
     return stored == value

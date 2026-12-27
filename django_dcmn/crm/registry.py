@@ -154,7 +154,7 @@ TRANSLATION_REQUIRED_YES = 'Yes -Translate'   # the Deals display value, copied 
 DEAL_LANGUAGES = ('Portuguese', 'Spanish', 'Arabic', 'Chinese', 'French')
 WILL_TRUST_ONLINE = "wills/trusts can't be notarized online — call client"
 NO_CONTACT_DETAILS = 'No contact details on the source record'
-SOURCE_ORIGINS = {'quote': 'web quote', 'zoho': 'Zoho record', 'form': 'web form order'}
+SOURCE_ORIGINS = {'quote': 'web quote', 'zoho': 'Zoho record', 'form': 'web form order', 'gmail': 'customer email'}
 ZIP_RAW_MAX = 10
 
 # (service, answer) → value → how it is rendered: ('field', api_name, value) | ('omit', comment) | ('comment', text).
@@ -506,7 +506,7 @@ def expand(keys: list[str], requested: list[str]) -> list[str]:
 
 def stage_kind(source_kind: str, source_key: str) -> str:
     """The stage column of §7.4 for a source: quote | gaql | deal | form[:<order_type>] | service."""
-    if source_kind == 'quote':
+    if source_kind in ('quote', 'gmail'):       # an email is a new lead too: the column where the web quotes start
         return 'quote'
     if source_kind == 'form':
         parts = source_key.split(':')

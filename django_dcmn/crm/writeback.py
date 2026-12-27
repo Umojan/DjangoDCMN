@@ -19,7 +19,7 @@ from quotes.models import GAQL_MODULE, QuoteSubmission
 
 from . import flags, schema, zoho
 from .alerts import alert_ops
-from .facts import source_url
+from .facts import EMAIL, source_url
 from .leads import current_links
 from .messages import label, trigger_word
 from .models import ServiceLink
@@ -98,7 +98,7 @@ def _by(link: ServiceLink) -> str:
 def _ref_label(link: ServiceLink) -> str:
     if link.quote_id and link.quote:
         return link.quote.reference
-    return 'the source record'
+    return 'a customer email' if link.source_kind == EMAIL else 'the source record'
 
 
 def source_note(link: ServiceLink, event: str) -> str:
@@ -145,7 +145,7 @@ def _asked(link: ServiceLink) -> list[str]:
     return ['This quote asks for:', *(f'- {text}' for text in asked)] if asked else []
 
 
-class _Notes:
+class Notes:
     """Lists the Notes of a record once per run and posts a Note only if no title has the prefix."""
 
     def __init__(self):
@@ -171,7 +171,7 @@ def _source_record(link: ServiceLink) -> tuple[str, str, str]:
     return link.source_module, link.source_record_id, source_url(link.source_module, link.source_record_id) or ''
 
 
-def _note_link(link: ServiceLink, notes: _Notes) -> None:
+def _note_link(link: ServiceLink, notes: Notes) -> None:
     """The source and target Notes of one link, each once per event; ids kept in `link.writeback`."""
     if ((link.overrides or {}).get('move') or {}).get('self'):
         return       # a moved lead without a quote: its source was the old card; crm.moves writes its one Note
@@ -179,7 +179,7 @@ def _note_link(link: ServiceLink, notes: _Notes) -> None:
     writeback = dict(original)
     module, record_id, url = _source_record(link)
     event = SOURCE_EVENTS.get(link.state)
-    if event and record_id:
+    if event and record_id and link.source_kind != EMAIL:   # the contact lists its orders by itself
         done = writeback.get('source_note') or {}
         if not (done.get('state') == 'done' and done.get('event') == event):
             note_id = notes.ensure(module, record_id, note_title(link.external_key, event), source_note(link, event))
@@ -300,7 +300,7 @@ def _write_back(source_key: str) -> None:
             logger.warning('writeback_lines_failed source=%s code=%s', source_key, exc.code)
             for link in links.values():
                 _mark_failed(link, 'source_lines', exc.code)
-    notes = _Notes()
+    notes = Notes()
     for link in links.values():
         try:
             _note_link(link, notes)

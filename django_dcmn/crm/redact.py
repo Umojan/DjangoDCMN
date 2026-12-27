@@ -52,3 +52,12 @@ def _shape(value) -> dict:
     if isinstance(value, dict):
         return {'type': 'dict', 'len': len(value)}
     return {'type': 'str', 'len': len(str(value))}
+
+
+def without_client(link) -> dict:
+    """The overrides of a ServiceLink without the client of an email (`crm.email_orders`), when their time is over."""
+    overrides = dict(link.overrides or {})
+    if link.source_kind == 'gmail':
+        for name in ('client', 'comment_append'):
+            overrides.pop(name, None)
+    return overrides
